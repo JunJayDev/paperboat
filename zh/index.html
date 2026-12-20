@@ -1,0 +1,236 @@
+<!DOCTYPE html>
+<html lang="zh-Hans">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Paperboat — Mac 窗口，每块屏幕都顺手</title>
+  <meta name="description" content="把单个 Mac 窗口带到 iPhone、iPad、iPhone Duo 或另一台 Mac。随屏实时重排，无需账号和服务器。">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="Paperboat — Mac 窗口，每块屏幕都顺手">
+  <meta property="og:description" content="只串流单个 Mac 窗口，随屏实时重排。Mac 免费开源，iPhone / iPad 现已上架 App Store。">
+  <meta property="og:url" content="https://junjaydev.github.io/paperboat/zh/">
+  <meta property="og:image" content="https://junjaydev.github.io/paperboat/assets/cover.jpg">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="Paperboat — Mac 窗口，每块屏幕都顺手">
+  <meta name="twitter:description" content="把单个 Mac 窗口带到 iPhone、iPad、iPhone Duo 或另一台 Mac，按屏重排。">
+  <meta name="twitter:image" content="https://junjaydev.github.io/paperboat/assets/cover.jpg">
+  <link rel="icon" type="image/png" href="../assets/icon.png">
+  <link rel="apple-touch-icon" href="../assets/icon.png">
+  <link rel="canonical" href="https://junjaydev.github.io/paperboat/zh/">
+  <link rel="alternate" hreflang="en" href="https://junjaydev.github.io/paperboat/">
+  <link rel="stylesheet" href="../assets/site.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="wrap topbar-inner">
+      <a class="brand" href="./">
+        <img src="../assets/icon.png" alt="Paperboat" width="28" height="28">
+        <span>Paperboat</span>
+      </a>
+      <nav class="nav" aria-label="主导航">
+        <a href="https://github.com/JunJayDev/paperboat/blob/main/README.zh-CN.md">GitHub</a>
+        <a href="#download">下载</a>
+        <a class="lang-pill" href="../" hreflang="en">English</a>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <section class="hero">
+      <div class="wrap">
+        <h1>Mac 窗口，<span class="hero-accent">每块屏幕都顺手。</span></h1>
+        <p class="hero-sub">按屏重排到 iPhone、iPad、iPhone Duo 与另一台 Mac，不再缩小整个桌面。</p>
+        <div class="cta-row">
+          <a class="btn btn-primary" href="https://apps.apple.com/app/id6845955362">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="2" width="14" height="20" rx="3"/><path d="M10 18.5h4"/></svg>
+            App Store（iPhone / iPad）
+          </a>
+          <a class="btn btn-secondary" href="https://github.com/JunJayDev/paperboat/releases/latest">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m0 0-4.5-4.5M12 15l4.5-4.5M4 20h16"/></svg>
+            下载 Mac 版
+          </a>
+        </div>
+        <p class="hero-meta">Mac 免费开源（macOS 15+）· iOS 免费看，一次买断解锁完整控制</p>
+      </div>
+    </section>
+
+    <section class="stage-wrap" aria-label="演示">
+      <div class="wrap">
+        <div class="stage-card">
+          <div class="stage-bar">
+            <div class="stage-tabs" role="tablist" aria-label="演示切换">
+              <button class="stage-tab" role="tab" id="tab-film" aria-controls="panel-film" aria-selected="true" type="button">74 秒宣传片</button>
+              <button class="stage-tab" role="tab" id="tab-gif" aria-controls="panel-gif" aria-selected="false" type="button">Mac 跨屏演示</button>
+            </div>
+          </div>
+
+          <div class="stage-panel" id="panel-film" role="tabpanel" aria-labelledby="tab-film">
+            <div class="stage-frame">
+              <video controls playsinline preload="metadata" poster="../assets/cover.jpg">
+                <source src="../assets/paperboat-film.mp4" type="video/mp4">
+              </video>
+            </div>
+          </div>
+
+          <div class="stage-panel" id="panel-gif" role="tabpanel" aria-labelledby="tab-gif" hidden>
+            <div class="stage-frame gif-mode">
+              <picture>
+                <source media="(prefers-color-scheme: dark)" srcset="../assets/demo-dark.gif">
+                <img src="../assets/demo-light.gif" alt="Paperboat 在两台 Mac 间拉取备忘录与终端窗口。" loading="lazy">
+              </picture>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" aria-label="iPad 与 iPhone 截图">
+      <div class="wrap">
+        <h2 class="section-title">iPad 与 iPhone</h2>
+        <div class="gallery">
+          <div class="shot shot-wide">
+            <img src="../assets/zh/ipad-multi.jpg" alt="iPad 上同时运行多个可自由缩放的原生 Mac 窗口" loading="lazy">
+          </div>
+          <div class="shot shot-tall">
+            <img src="../assets/zh/iphone-pip.jpg" alt="iPhone 画中画实时查看 Mac 终端" loading="lazy">
+          </div>
+          <div class="shot shot-half">
+            <img src="../assets/zh/ipad-wall.jpg" alt="iPad 一键打开 Mac 窗口与应用" loading="lazy">
+          </div>
+          <div class="shot shot-half">
+            <img src="../assets/zh/ipad-blender.jpg" alt="iPad 上以 Retina 清晰度浏览 Blender 3D 视口" loading="lazy">
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" aria-label="核心特性">
+      <div class="wrap">
+        <h2 class="section-title">用起来像本地应用</h2>
+        <div class="caps">
+          <div class="cap">
+            <img src="../assets/icons/pointer.svg" alt="" width="38" height="38">
+            <div><h3>本地指针 · 120 Hz</h3><p>指针不串流，手势惯性原样传递</p></div>
+          </div>
+          <div class="cap">
+            <img src="../assets/icons/home.svg" alt="" width="38" height="38">
+            <div><h3>独立图标与菜单栏</h3><p>⌘Q / ⌘W / ⌘M 直接作用于远程应用</p></div>
+          </div>
+          <div class="cap">
+            <img src="../assets/icons/clipboard.svg" alt="" width="38" height="38">
+            <div><h3>剪贴板与文件拖放</h3><p>跨设备复制文字、图片与拖传文件</p></div>
+          </div>
+          <div class="cap">
+            <img src="../assets/icons/globe.svg" alt="" width="38" height="38">
+            <div><h3>局域网、Tailscale 或 USB</h3><p>在家、出门、无网插线都能连</p></div>
+          </div>
+          <div class="cap">
+            <img src="../assets/icons/lock.svg" alt="" width="38" height="38">
+            <div><h3>端到端加密直连</h3><p>无账号、无中转服务器</p></div>
+          </div>
+          <div class="cap">
+            <img src="../assets/icons/sound.svg" alt="" width="38" height="38">
+            <div><h3>实时声音与麦克风</h3><p>声音随窗口播放，支持借用本机麦</p></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" aria-label="上手步骤">
+      <div class="wrap">
+        <h2 class="section-title">三步配对</h2>
+        <ol class="steps">
+          <li class="step">
+            <div class="step-head"><span class="step-num">1</span><h3>在 Mac 上开启共享</h3></div>
+            <div class="step-shot">
+              <picture>
+                <source media="(prefers-color-scheme: dark)" srcset="../assets/zh/setup-zh-dark.png">
+                <img src="../assets/zh/setup-zh-light.png" alt="Paperboat Host 权限引导" loading="lazy">
+              </picture>
+            </div>
+          </li>
+          <li class="step">
+            <div class="step-head"><span class="step-num">2</span><h3>选择你的 Mac</h3></div>
+            <div class="step-shot">
+              <picture>
+                <source media="(prefers-color-scheme: dark)" srcset="../assets/zh/choose-zh-dark.png">
+                <img src="../assets/zh/choose-zh-light.png" alt="附近 Mac 列表" loading="lazy">
+              </picture>
+            </div>
+          </li>
+          <li class="step">
+            <div class="step-head"><span class="step-num">3</span><h3>核对六位数字</h3></div>
+            <div class="step-shot">
+              <picture>
+                <source media="(prefers-color-scheme: dark)" srcset="../assets/zh/pair-zh-dark.png">
+                <img src="../assets/zh/pair-zh-light.png" alt="六位配对码" loading="lazy">
+              </picture>
+            </div>
+          </li>
+        </ol>
+      </div>
+    </section>
+
+    <section class="section" id="download" aria-label="下载">
+      <div class="wrap">
+        <div class="pricing-grid">
+          <div class="price-card">
+            <div>
+              <h3>Mac 版</h3>
+              <p class="price-line"><strong>免费开源</strong> · macOS 15+，Apple 芯片</p>
+            </div>
+            <a class="btn btn-secondary" href="https://github.com/JunJayDev/paperboat/releases/latest">GitHub 下载</a>
+          </div>
+          <div class="price-card featured">
+            <div>
+              <h3>iPhone / iPad 版</h3>
+              <p class="price-line">免费观看 · <strong>$0.99 一次买断</strong>，无订阅</p>
+            </div>
+            <a class="btn btn-primary" href="https://apps.apple.com/app/id6845955362">App Store</a>
+          </div>
+        </div>
+        <p class="rename-note">
+          原名 Ferry（因 App Store 撞名改名 Paperboat，图标与旧配对均保留）。
+          <a href="https://github.com/JunJayDev/paperboat/blob/main/README.zh-CN.md#常见问题">更多问题见 GitHub →</a>
+        </p>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div class="wrap footer-inner">
+      <a class="brand" href="./">
+        <img src="../assets/icon.png" alt="" width="24" height="24">
+        <span>Paperboat</span>
+      </a>
+      <div class="footer-links">
+        <a href="https://apps.apple.com/app/id6845955362">App Store</a>
+        <a href="https://github.com/JunJayDev/paperboat/blob/main/README.zh-CN.md">GitHub</a>
+        <a href="https://github.com/JunJayDev/paperboat/blob/main/PRIVACY.zh-CN.md">隐私政策</a>
+        <a href="https://github.com/JunJayDev/paperboat/blob/main/LICENSE">GPL-3.0</a>
+        <a href="../">English</a>
+      </div>
+    </div>
+  </footer>
+
+  <script>
+    (function () {
+      var tabs = document.querySelectorAll('.stage-tab');
+      tabs.forEach(function (tab) {
+        tab.addEventListener('click', function () {
+          tabs.forEach(function (t) {
+            var active = t === tab;
+            t.setAttribute('aria-selected', active ? 'true' : 'false');
+            var panel = document.getElementById(t.getAttribute('aria-controls'));
+            if (panel) panel.hidden = !active;
+            if (!active && panel) {
+              var v = panel.querySelector('video');
+              if (v && !v.paused) v.pause();
+            }
+          });
+        });
+      });
+    })();
+  </script>
+</body>
+</html>

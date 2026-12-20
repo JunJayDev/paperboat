@@ -1,0 +1,236 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Paperboat — One Mac window, every screen</title>
+  <meta name="description" content="Pull one Mac window onto your iPhone, iPad, iPhone Duo, or another Mac. Reflowed to fit, Retina-sharp, no accounts or servers.">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="Paperboat — Mac windows. Any screen.">
+  <meta property="og:description" content="One Mac window, reflowed for iPhone, iPad, iPhone Duo, or another Mac. Free &amp; open source on Mac; $0.99 once on the App Store.">
+  <meta property="og:url" content="https://junjaydev.github.io/paperboat/">
+  <meta property="og:image" content="https://junjaydev.github.io/paperboat/assets/cover.jpg">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="Paperboat — Mac windows. Any screen.">
+  <meta name="twitter:description" content="Pull one Mac window onto your iPhone, iPad, iPhone Duo, or another Mac. Reflowed to fit, no shrunken desktop.">
+  <meta name="twitter:image" content="https://junjaydev.github.io/paperboat/assets/cover.jpg">
+  <link rel="icon" type="image/png" href="assets/icon.png">
+  <link rel="apple-touch-icon" href="assets/icon.png">
+  <link rel="canonical" href="https://junjaydev.github.io/paperboat/">
+  <link rel="alternate" hreflang="zh-Hans" href="https://junjaydev.github.io/paperboat/zh/">
+  <link rel="stylesheet" href="assets/site.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="wrap topbar-inner">
+      <a class="brand" href="./">
+        <img src="assets/icon.png" alt="Paperboat" width="28" height="28">
+        <span>Paperboat</span>
+      </a>
+      <nav class="nav" aria-label="Main">
+        <a href="https://github.com/JunJayDev/paperboat">GitHub</a>
+        <a href="#download">Download</a>
+        <a class="lang-pill" href="zh/" hreflang="zh-Hans">简体中文</a>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <section class="hero">
+      <div class="wrap">
+        <h1>One Mac window. <span class="hero-accent">Every screen.</span></h1>
+        <p class="hero-sub">Reflowed for iPhone, iPad, iPhone Duo, and Mac — never a shrunken desktop.</p>
+        <div class="cta-row">
+          <a class="btn btn-primary" href="https://apps.apple.com/app/id6845955362">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="2" width="14" height="20" rx="3"/><path d="M10 18.5h4"/></svg>
+            App Store (iPhone &amp; iPad)
+          </a>
+          <a class="btn btn-secondary" href="https://github.com/JunJayDev/paperboat/releases/latest">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m0 0-4.5-4.5M12 15l4.5-4.5M4 20h16"/></svg>
+            Download for Mac
+          </a>
+        </div>
+        <p class="hero-meta">Mac: free &amp; open source (macOS 15+) · iOS: free to view, $0.99 once</p>
+      </div>
+    </section>
+
+    <section class="stage-wrap" aria-label="Demo">
+      <div class="wrap">
+        <div class="stage-card">
+          <div class="stage-bar">
+            <div class="stage-tabs" role="tablist" aria-label="Demo view">
+              <button class="stage-tab" role="tab" id="tab-film" aria-controls="panel-film" aria-selected="true" type="button">74s Film</button>
+              <button class="stage-tab" role="tab" id="tab-gif" aria-controls="panel-gif" aria-selected="false" type="button">Mac-to-Mac Demo</button>
+            </div>
+          </div>
+
+          <div class="stage-panel" id="panel-film" role="tabpanel" aria-labelledby="tab-film">
+            <div class="stage-frame">
+              <video controls playsinline preload="metadata" poster="assets/cover.jpg">
+                <source src="assets/paperboat-film.mp4" type="video/mp4">
+              </video>
+            </div>
+          </div>
+
+          <div class="stage-panel" id="panel-gif" role="tabpanel" aria-labelledby="tab-gif" hidden>
+            <div class="stage-frame gif-mode">
+              <picture>
+                <source media="(prefers-color-scheme: dark)" srcset="assets/demo-dark.gif">
+                <img src="assets/demo-light.gif" alt="Paperboat pulling Notes and Terminal between two Macs." loading="lazy">
+              </picture>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" aria-label="iPad and iPhone screenshots">
+      <div class="wrap">
+        <h2 class="section-title">iPad &amp; iPhone</h2>
+        <div class="gallery">
+          <div class="shot shot-wide">
+            <img src="assets/en/ipad-multi.jpg" alt="Resize any Mac window live — up to 4 native Mac windows reflow on iPad" loading="lazy">
+          </div>
+          <div class="shot shot-tall">
+            <img src="assets/en/iphone-pip.jpg" alt="Watch Terminal in Picture in Picture on iPhone" loading="lazy">
+          </div>
+          <div class="shot shot-half">
+            <img src="assets/en/ipad-xcode.jpg" alt="Pair Xcode and Mac shortcuts right beside iPad Safari" loading="lazy">
+          </div>
+          <div class="shot shot-half">
+            <img src="assets/en/ipad-blender.jpg" alt="Full Blender 3D viewports in Retina on iPad" loading="lazy">
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" aria-label="Highlights">
+      <div class="wrap">
+        <h2 class="section-title">How it feels</h2>
+        <div class="caps">
+          <div class="cap">
+            <img src="assets/icons/pointer.svg" alt="" width="38" height="38">
+            <div><h3>Your own pointer</h3><p>Never streamed · up to 120 Hz</p></div>
+          </div>
+          <div class="cap">
+            <img src="assets/icons/home.svg" alt="" width="38" height="38">
+            <div><h3>Own Dock icon &amp; menus</h3><p>Acts like a local Mac app</p></div>
+          </div>
+          <div class="cap">
+            <img src="assets/icons/clipboard.svg" alt="" width="38" height="38">
+            <div><h3>Clipboard &amp; file drop</h3><p>Text, images, and files across devices</p></div>
+          </div>
+          <div class="cap">
+            <img src="assets/icons/globe.svg" alt="" width="38" height="38">
+            <div><h3>Wi-Fi, Tailscale, or USB</h3><p>Works at home, away, or offline by cable</p></div>
+          </div>
+          <div class="cap">
+            <img src="assets/icons/lock.svg" alt="" width="38" height="38">
+            <div><h3>Direct &amp; TLS-encrypted</h3><p>No accounts, no cloud servers</p></div>
+          </div>
+          <div class="cap">
+            <img src="assets/icons/sound.svg" alt="" width="38" height="38">
+            <div><h3>Audio &amp; remote mic</h3><p>Hear apps here · share your mic</p></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" aria-label="Setup">
+      <div class="wrap">
+        <h2 class="section-title">Pair in three steps</h2>
+        <ol class="steps">
+          <li class="step">
+            <div class="step-head"><span class="step-num">1</span><h3>Turn on sharing on Mac</h3></div>
+            <div class="step-shot">
+              <picture>
+                <source media="(prefers-color-scheme: dark)" srcset="assets/en/setup-en-dark.png">
+                <img src="assets/en/setup-en-light.png" alt="Paperboat Host setup" loading="lazy">
+              </picture>
+            </div>
+          </li>
+          <li class="step">
+            <div class="step-head"><span class="step-num">2</span><h3>Pick your Mac</h3></div>
+            <div class="step-shot">
+              <picture>
+                <source media="(prefers-color-scheme: dark)" srcset="assets/en/choose-en-dark.png">
+                <img src="assets/en/choose-en-light.png" alt="Nearby Macs list" loading="lazy">
+              </picture>
+            </div>
+          </li>
+          <li class="step">
+            <div class="step-head"><span class="step-num">3</span><h3>Match six digits</h3></div>
+            <div class="step-shot">
+              <picture>
+                <source media="(prefers-color-scheme: dark)" srcset="assets/en/pair-en-dark.png">
+                <img src="assets/en/pair-en-light.png" alt="Six-digit pairing code" loading="lazy">
+              </picture>
+            </div>
+          </li>
+        </ol>
+      </div>
+    </section>
+
+    <section class="section" id="download" aria-label="Download">
+      <div class="wrap">
+        <div class="pricing-grid">
+          <div class="price-card">
+            <div>
+              <h3>Paperboat for Mac</h3>
+              <p class="price-line"><strong>Free &amp; open source</strong> · macOS 15+, Apple silicon</p>
+            </div>
+            <a class="btn btn-secondary" href="https://github.com/JunJayDev/paperboat/releases/latest">GitHub</a>
+          </div>
+          <div class="price-card featured">
+            <div>
+              <h3>iPhone &amp; iPad</h3>
+              <p class="price-line">Free to view · <strong>$0.99 once</strong>, no subscription</p>
+            </div>
+            <a class="btn btn-primary" href="https://apps.apple.com/app/id6845955362">App Store</a>
+          </div>
+        </div>
+        <p class="rename-note">
+          Formerly Ferry (renamed after an App Store clash — same icon, pairings carry over).
+          <a href="https://github.com/JunJayDev/paperboat#faq">FAQ on GitHub →</a>
+        </p>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div class="wrap footer-inner">
+      <a class="brand" href="./">
+        <img src="assets/icon.png" alt="" width="24" height="24">
+        <span>Paperboat</span>
+      </a>
+      <div class="footer-links">
+        <a href="https://apps.apple.com/app/id6845955362">App Store</a>
+        <a href="https://github.com/JunJayDev/paperboat">GitHub</a>
+        <a href="https://github.com/JunJayDev/paperboat/blob/main/PRIVACY.md">Privacy</a>
+        <a href="https://github.com/JunJayDev/paperboat/blob/main/LICENSE">GPL-3.0</a>
+        <a href="zh/">简体中文</a>
+      </div>
+    </div>
+  </footer>
+
+  <script>
+    (function () {
+      var tabs = document.querySelectorAll('.stage-tab');
+      tabs.forEach(function (tab) {
+        tab.addEventListener('click', function () {
+          tabs.forEach(function (t) {
+            var active = t === tab;
+            t.setAttribute('aria-selected', active ? 'true' : 'false');
+            var panel = document.getElementById(t.getAttribute('aria-controls'));
+            if (panel) panel.hidden = !active;
+            if (!active && panel) {
+              var v = panel.querySelector('video');
+              if (v && !v.paused) v.pause();
+            }
+          });
+        });
+      });
+    })();
+  </script>
+</body>
+</html>
