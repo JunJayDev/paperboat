@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="262" height="52" viewBox="0 0 262 52">
+<rect x="1" y="1" width="260" height="50" rx="25" fill="#ffffff" stroke="#0b6f86" stroke-width="2"/>
+<g fill="none" stroke="#0b6f86" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" transform="translate(24 14)"><rect x="4" y="1.5" width="14" height="21" rx="3"/><path d="M9.5 19h3"/></g>
+<text x="53" y="32" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Helvetica, Arial, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans SC', sans-serif" font-size="16.5" font-weight="600" fill="#0b6f86">App Store · iPhone / iPad</text>
+</svg>

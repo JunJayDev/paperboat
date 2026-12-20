@@ -1,4 +1,4 @@
-<p align="right"><sub><a href="README.md">English</a> · <b>简体中文</b></sub></p>
+<p align="right"><sub><a href="README.md">English</a> · <b>简体中文</b> · <a href="https://junjaydev.github.io/paperboat/zh/">官网</a></sub></p>
 
 <div align="center">
 
@@ -6,15 +6,15 @@
 
 <h1>Paperboat</h1>
 
-<h3>将另一台 Mac 上的单个窗口带到这台 Mac 上，如同本地窗口一样使用。</h3>
+<h3>将 Mac 上的单个窗口带到另一台 Mac、iPad 或 iPhone 上，如同本地窗口一样使用。</h3>
 
-<p>原生 Retina 清晰度，直接使用这台 Mac 的指针与键盘操作——指针画面从不串流。</p>
+<p>原生 Retina 清晰度，随屏幕实时重排——不是缩小的整个桌面，指针画面从不串流。</p>
 
-<p><a href="https://github.com/JunJayDev/paperboat/releases/latest"><img alt="Release" src="https://img.shields.io/github/v/release/JunJayDev/paperboat?style=flat-square&label=release&color=0b6f86"></a> <img alt="macOS 15+ · Apple silicon" src="https://img.shields.io/badge/macOS-15%2B%20%C2%B7%20Apple%20silicon-0b6f86?style=flat-square&logo=apple&logoColor=white"> <a href="LICENSE"><img alt="License: GPL-3.0" src="https://img.shields.io/badge/license-GPL--3.0-0b6f86?style=flat-square"></a></p>
+<p><a href="https://github.com/JunJayDev/paperboat/releases/latest"><img alt="Release" src="https://img.shields.io/github/v/release/JunJayDev/paperboat?style=flat-square&label=release&color=0b6f86"></a> <a href="https://apps.apple.com/app/id6845955362"><img alt="App Store: iPhone / iPad" src="https://img.shields.io/badge/App%20Store-iPhone%20%2F%20iPad-0b6f86?style=flat-square&logo=apple&logoColor=white"></a> <img alt="macOS 15+ · Apple silicon" src="https://img.shields.io/badge/macOS-15%2B%20%C2%B7%20Apple%20silicon-0b6f86?style=flat-square&logo=apple&logoColor=white"> <a href="LICENSE"><img alt="License: GPL-3.0" src="https://img.shields.io/badge/license-GPL--3.0-0b6f86?style=flat-square"></a></p>
 
-<p><a href="https://github.com/JunJayDev/paperboat/releases/latest"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/download-zh-dark.svg"><img src=".github/assets/download-zh-light.svg" alt="下载 Mac 版" height="52"></picture></a></p>
+<p><a href="https://github.com/JunJayDev/paperboat/releases/latest"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/download-zh-dark.svg"><img src=".github/assets/download-zh-light.svg" alt="下载 Mac 版" height="52"></picture></a>&ensp;<a href="https://apps.apple.com/app/id6845955362"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/appstore-zh-dark.svg"><img src=".github/assets/appstore-zh-light.svg" alt="在 App Store 下载 iPhone 和 iPad 版" height="52"></picture></a></p>
 
-<p><sub>免费且开源 · 需要 macOS 15 或更高版本与 Apple 芯片</sub></p>
+<p><sub>Mac 版免费且开源（macOS 15+，Apple 芯片）· iPhone / iPad 版在 App Store 免费观看（一次买断解锁完整操作）</sub></p>
 
 <br>
 
@@ -42,6 +42,23 @@
 </tr>
 </table>
 
+## iPhone 与 iPad 版
+
+Paperboat 的 iPhone / iPad 版现已上架 [App Store](https://apps.apple.com/app/id6845955362)（需要 iOS / iPadOS 18 及以上）。配合 Mac 端 Paperboat 使用，可以把单个 Mac 窗口直接带到 iPhone、iPad 或 iPhone Duo 上，按手头设备的屏幕自然排版。
+
+<table>
+<tr>
+<td width="64%" valign="middle" align="center"><img src=".github/assets/ios-ipad-zh.jpg" alt="Paperboat 在 iPad 上同时运行多个可自由缩放重排的原生 Mac 窗口" width="100%"></td>
+<td width="36%" valign="middle" align="center"><img src=".github/assets/ios-iphone-zh.jpg" alt="Paperboat 在 iPhone 上用画中画实时监控 Mac 终端窗口" width="100%"></td>
+</tr>
+</table>
+
+- **实时重排，不缩小桌面**：每个 Mac 应用按设备屏幕或窗口尺寸重新排版；横竖屏切换、拉角缩放或弹出键盘时，界面实时自适应。
+- **iPad 原生多窗口**：每个带过来的 Mac 窗口都是真正的 iPadOS 窗口，最多同时开 4 个，与 Safari、备忘录等原生应用并排使用。
+- **触控、键盘与画中画**：完整触控手势、本地键盘与中文输入法直输、Mac 快捷键栏（⌘、Esc、Tab、功能键）、外接键鼠、文件拖放，以及后台画中画实时查看。
+- **局域网、Tailscale 或 USB 直连**：在家连局域网，出门走 Tailscale，也可以直接插 USB 线零网络直连。
+- **定价**：免费下载、连接并查看窗口；一次买断完整访问权限（美区 $0.99，无订阅）即可在同账号的 iPhone 和 iPad 上解锁触控、打字、多窗口与画中画。
+
 ## 工作原理
 
 您最多可以同时连接 4 台 Mac，窗口和应用按 Mac 分组显示。运行 Paperboat Host 0.5.0 的 Mac 也可以同时向最多 4 台设备共享窗口。另一台设备打开您正在使用的窗口时，只有这个窗口会转到那台设备上，其他窗口留在原处。
@@ -65,7 +82,7 @@
 </tr>
 </table>
 
-<p><a href="https://github.com/JunJayDev/paperboat/releases/latest"><b>下载 Mac 版</b></a> · 若两台 Mac 处于不同网络，请在两台 Mac 上安装 <a href="https://tailscale.com">Tailscale</a> 并登录同一账号。</p>
+<p><a href="https://github.com/JunJayDev/paperboat/releases/latest"><b>下载 Mac 版</b></a> · <a href="https://apps.apple.com/app/id6845955362"><b>App Store（iPhone / iPad）</b></a> · <a href="https://junjaydev.github.io/paperboat/zh/"><b>官网</b></a> · 若设备处于不同网络，请安装 <a href="https://tailscale.com">Tailscale</a> 并登录同一账号。</p>
 
 ## 常见问题
 
@@ -145,7 +162,7 @@ Paperboat 通过 Sparkle 自动更新，大约每天检查一次，并在安装�
 <summary><b>Paperboat 收费吗？</b></summary>
 <br>
 
-Paperboat 免费且开源，采用 GPL-3.0 许可证。
+Mac 版 Paperboat 完全免费且开源，采用 GPL-3.0 许可证。iPhone 与 iPad 版在 <a href="https://apps.apple.com/app/id6845955362">App Store</a> 免费下载，可免费连接和查看窗口；完整控制权限（触控、输入、多窗口与画中画）为一次性买断（美区 $0.99），无任何订阅。
 
 </details>
 

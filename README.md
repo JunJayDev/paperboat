@@ -1,4 +1,4 @@
-<p align="right"><sub><b>English</b> · <a href="README.zh-CN.md">简体中文</a></sub></p>
+<p align="right"><sub><b>English</b> · <a href="README.zh-CN.md">简体中文</a> · <a href="https://junjaydev.github.io/paperboat/">Website</a></sub></p>
 
 <div align="center">
 
@@ -6,15 +6,15 @@
 
 <h1>Paperboat</h1>
 
-<h3>One window of another Mac, used on this Mac as if it were its own.</h3>
+<h3>One window from your Mac, at home on another Mac, iPad, or iPhone.</h3>
 
-<p>Native Retina sharpness, controlled with this Mac's own pointer and keyboard—because the pointer is never streamed.</p>
+<p>Native Retina sharpness, controlled with your own pointer, touch, or keyboard—never a shrunken desktop.</p>
 
-<p><a href="https://github.com/JunJayDev/paperboat/releases/latest"><img alt="Release" src="https://img.shields.io/github/v/release/JunJayDev/paperboat?style=flat-square&label=release&color=0b6f86"></a> <img alt="macOS 15+ · Apple silicon" src="https://img.shields.io/badge/macOS-15%2B%20%C2%B7%20Apple%20silicon-0b6f86?style=flat-square&logo=apple&logoColor=white"> <a href="LICENSE"><img alt="License: GPL-3.0" src="https://img.shields.io/badge/license-GPL--3.0-0b6f86?style=flat-square"></a></p>
+<p><a href="https://github.com/JunJayDev/paperboat/releases/latest"><img alt="Release" src="https://img.shields.io/github/v/release/JunJayDev/paperboat?style=flat-square&label=release&color=0b6f86"></a> <a href="https://apps.apple.com/app/id6845955362"><img alt="App Store: iPhone & iPad" src="https://img.shields.io/badge/App%20Store-iPhone%20%26%20iPad-0b6f86?style=flat-square&logo=apple&logoColor=white"></a> <img alt="macOS 15+ · Apple silicon" src="https://img.shields.io/badge/macOS-15%2B%20%C2%B7%20Apple%20silicon-0b6f86?style=flat-square&logo=apple&logoColor=white"> <a href="LICENSE"><img alt="License: GPL-3.0" src="https://img.shields.io/badge/license-GPL--3.0-0b6f86?style=flat-square"></a></p>
 
-<p><a href="https://github.com/JunJayDev/paperboat/releases/latest"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/download-en-dark.svg"><img src=".github/assets/download-en-light.svg" alt="Download for Mac" height="52"></picture></a></p>
+<p><a href="https://github.com/JunJayDev/paperboat/releases/latest"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/download-en-dark.svg"><img src=".github/assets/download-en-light.svg" alt="Download for Mac" height="52"></picture></a>&ensp;<a href="https://apps.apple.com/app/id6845955362"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/appstore-en-dark.svg"><img src=".github/assets/appstore-en-light.svg" alt="Download on the App Store for iPhone and iPad" height="52"></picture></a></p>
 
-<p><sub>Free and open source · Requires macOS 15 or later and Apple silicon</sub></p>
+<p><sub>Mac: free &amp; open source (macOS 15+, Apple silicon) · iPhone &amp; iPad: free to view on the App Store, $0.99 once for full control</sub></p>
 
 <br>
 
@@ -42,6 +42,23 @@
 </tr>
 </table>
 
+## iPhone & iPad
+
+Paperboat for iPhone and iPad is available on the [App Store](https://apps.apple.com/app/id6845955362) (iOS and iPadOS 18 or later). Pair it with Paperboat running on your Mac to pull individual Mac windows straight onto your iPhone, iPad, or iPhone Duo—sized naturally for the screen in your hands.
+
+<table>
+<tr>
+<td width="64%" valign="middle" align="center"><img src=".github/assets/ios-ipad-en.jpg" alt="Paperboat running multiple native resizable Mac windows on iPad" width="100%"></td>
+<td width="36%" valign="middle" align="center"><img src=".github/assets/ios-iphone-en.jpg" alt="Paperboat streaming a live Mac Terminal window in Picture in Picture on iPhone" width="100%"></td>
+</tr>
+</table>
+
+- **Live reflow**: Each Mac app reflows to fit your phone or iPad window—rotate, resize, or open the keyboard and the layout adapts live.
+- **Native iPad multi-window**: Run up to four Mac windows at once alongside Safari or Notes, dragging any corner to resize freely.
+- **Touch, keyboard & Picture in Picture**: Native touch gestures, on-screen keyboard with Mac shortcut bar (⌘, Esc, Tab, Fn), external keyboard/trackpad/mouse, file drag-and-drop, and live Picture in Picture.
+- **Wi-Fi, Tailscale, or USB cable**: Connects directly on your local network, away from home over Tailscale, or over a USB cable with no network needed.
+- **Pricing**: Free to download, connect, and view windows. A single **$0.99** one-time purchase (Full Access) unlocks touch, typing, multi-window, and Picture in Picture across your iPhone and iPad. No subscription.
+
 ## How it works
 
 Connect to up to four Macs at once. The window list groups apps and windows by Mac. Each Mac running Paperboat Host 0.5.0 can also share windows with up to four connected devices. If another device opens a window you’re using, that window moves over and your other windows stay put.
@@ -65,7 +82,7 @@ When you bring over the first window, Paperboat Host creates a virtual display o
 </tr>
 </table>
 
-<p><a href="https://github.com/JunJayDev/paperboat/releases/latest"><b>Download for Mac</b></a> · To connect across different networks, install <a href="https://tailscale.com">Tailscale</a> on both Macs and sign in to the same account.</p>
+<p><a href="https://github.com/JunJayDev/paperboat/releases/latest"><b>Download for Mac</b></a> · <a href="https://apps.apple.com/app/id6845955362"><b>App Store (iPhone &amp; iPad)</b></a> · <a href="https://junjaydev.github.io/paperboat/"><b>Website</b></a> · To connect across different networks, install <a href="https://tailscale.com">Tailscale</a> on your devices and sign in to the same account.</p>
 
 ## FAQ
 
@@ -145,7 +162,7 @@ The interface is available in English and Chinese. It displays in Chinese when a
 <summary><b>What does Paperboat cost?</b></summary>
 <br>
 
-Paperboat is free and open source under the GPL-3.0 license.
+Paperboat for Mac is completely free and open source under the GPL-3.0 license. Paperboat for iPhone and iPad is free to download on the <a href="https://apps.apple.com/app/id6845955362">App Store</a> to connect and view windows, with an optional $0.99 one-time purchase (Full Access) to unlock touch, typing, multi-window, and Picture in Picture—no subscription.
 
 </details>
 
