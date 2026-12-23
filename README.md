@@ -42,7 +42,7 @@
 </tr>
 </table>
 
-## iPhone & iPad
+## iPhone, iPad & Apple Watch
 
 Paperboat for iPhone and iPad is available on the [App Store](https://apps.apple.com/app/id6845955362) (iOS and iPadOS 18 or later). Pair it with Paperboat running on your Mac to pull individual Mac windows straight onto your iPhone, iPad, or iPhone Duo—sized naturally for the screen in your hands.
 
@@ -56,12 +56,16 @@ Paperboat for iPhone and iPad is available on the [App Store](https://apps.apple
 - **Live reflow**: Each Mac app reflows to fit your phone or iPad window—rotate, resize, or open the keyboard and the layout adapts live.
 - **Native iPad multi-window**: Run up to four Mac windows at once alongside Safari or Notes, dragging any corner to resize freely.
 - **Touch, keyboard & Picture in Picture**: Native touch gestures, on-screen keyboard with Mac shortcut bar (⌘, Esc, Tab, Fn), external keyboard/trackpad/mouse, file drag-and-drop, and live Picture in Picture.
+- **Entire screen, sound & files**: Open the Mac's entire screen with its Dock and menu bar, set its sound and brightness, play music and videos from its folders, and download files.
+- **Apple Watch**: Raise your wrist to see any open window, and set the volume, change slides, or lock the screen. The watch connects through your iPhone.
 - **Wi-Fi, Tailscale, or USB cable**: Connects directly on your local network, away from home over Tailscale, or over a USB cable with no network needed.
-- **Pricing**: Free to download, connect, and view windows. A single **$0.99** one-time purchase (Full Access) unlocks touch, typing, multi-window, and Picture in Picture across your iPhone and iPad. No subscription.
+- **Pricing**: Free to download, connect, and view windows. A single **$0.99** one-time purchase (Full Access) unlocks touch, typing, multi-window, Picture in Picture, and the controls on Apple Watch across your devices. No subscription.
+
+The entire screen, sound, files, and Apple Watch need Paperboat 0.7.0 or later on the Mac.
 
 ## How it works
 
-Connect to up to four Macs at once. The window list groups apps and windows by Mac. Each Mac running Paperboat Host 0.5.0 can also share windows with up to four connected devices. If another device opens a window you’re using, that window moves over and your other windows stay put.
+Connect to up to four Macs at once. The window list groups apps and windows by Mac. Each Mac running Paperboat Host 0.5.0 or later can also share windows with up to four connected devices. If another device opens a window you’re using, that window moves over and your other windows stay put.
 
 When you bring over the first window, Paperboat Host creates a virtual display on the other Mac for your device. It sends the area around your windows as HEVC video, along with sound, menus and pointer shapes. On Tailscale connections, Paperboat starts at a lower bit rate and adjusts as it measures how much data the connection can carry.
 
@@ -106,7 +110,7 @@ Paperboat Host requests two permissions in System Settings: Screen &amp; System 
 <summary><b>What does Paperboat know about me, and what leaves my Macs?</b></summary>
 <br>
 
-Nothing is sent to us. Paperboat has no accounts, no servers of ours in between, and no analytics or tracking. All traffic travels only between your Macs over your local network or Tailscale.
+Nothing is sent to us. Paperboat has no accounts, no servers of ours in between, and no analytics or tracking. All traffic travels only between your own devices over your local network or Tailscale.
 
 </details>
 
@@ -199,4 +203,4 @@ Scripts/build.sh     # build and sign the apps into build/
 
 Paperboat is free software under the [GNU General Public License, version 3](LICENSE).
 
-<sub>Mac, macOS, and App Store are trademarks of Apple Inc. Tailscale and BlackHole belong to their respective owners. Paperboat is not affiliated with them.</sub>
+<sub>Mac, macOS, iPhone, iPad, Apple Watch, and App Store are trademarks of Apple Inc. Tailscale and BlackHole belong to their respective owners. Paperboat is not affiliated with them.</sub>

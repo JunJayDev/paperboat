@@ -63,6 +63,17 @@ final class HostApp: NSObject, NSApplicationDelegate {
         if CommandLine.arguments.contains("--stage-test") {
             return runStageTest(CommandLine.arguments)
         }
+        // `--picture-test <folder>` takes the Apple Watch's pictures of
+        // Paperboat Probe's window, and of no other, and does nothing else.
+        if let i = CommandLine.arguments.firstIndex(of: "--picture-test"), CommandLine.arguments.count > i + 1 {
+            return runPictureTest(into: URL(fileURLWithPath: CommandLine.arguments[i + 1]))
+        }
+        // `--display-test <folder>` runs Entire Screen's capture and input
+        // against a virtual display it makes for that, with Paperboat
+        // Probe's window on it, and against no other (DisplayTest.swift).
+        if let i = CommandLine.arguments.firstIndex(of: "--display-test"), CommandLine.arguments.count > i + 1 {
+            return DisplayTest.run(into: URL(fileURLWithPath: CommandLine.arguments[i + 1]))
+        }
         // `--tailscale-test` prints what the menu would say about reaching
         // this Mac from another network, and does nothing else.
         if CommandLine.arguments.contains("--tailscale-test") {
@@ -171,6 +182,38 @@ final class HostApp: NSObject, NSApplicationDelegate {
     /// them all together once all are up. Without Screen Recording the
     /// capture is not checked at all: checking would make the system ask
     /// the user.
+    private func runPictureTest(into folder: URL) {
+        let list = CGWindowListCopyWindowInfo([.optionAll, .excludeDesktopElements], kCGNullWindowID) as? [[CFString: Any]] ?? []
+        guard let probe = NSWorkspace.shared.runningApplications.first(where: { $0.bundleIdentifier?.hasSuffix(".probe") == true })?.processIdentifier,
+              let id = list.first(where: { $0[kCGWindowOwnerPID] as? pid_t == probe && $0[kCGWindowLayer] as? Int == 0 })?[kCGWindowNumber] as? CGWindowID else {
+            Log.error("picture-test: Paperboat Probe has no window open")
+            Log.flush()
+            exit(2)
+        }
+        let pictures = ScreenPictures()
+        var steps: [(name: String, window: UInt32, area: PictureArea)] = [
+            ("whole", id, .whole), ("again", id, .whole),
+            ("corner", id, PictureArea(x: 0, y: 0, width: 0.4, height: 0.4)), ("closed", .max, .whole),
+        ]
+        var mark: String?
+        func next() {
+            guard !steps.isEmpty else {
+                Log.flush()
+                exit(0)
+            }
+            let step = steps.removeFirst(), started = uptime()
+            pictures.take(ScreenPictureRequest(id: 1, window: step.window, area: step.area, width: 400, height: 400, bytes: 44_000, have: mark)) { picture in
+                Log.info(String(format: "picture-test: %@: %@, %d bytes, %.3f s", step.name, picture.state.rawValue, picture.data?.count ?? 0, uptime() - started))
+                try? picture.data?.write(to: folder.appendingPathComponent("\(step.name).heic"))
+                DispatchQueue.main.async {
+                    mark = picture.mark
+                    next()
+                }
+            }
+        }
+        next()
+    }
+
     private func runStageTest(_ args: [String]) {
         guard let i = args.firstIndex(of: "--stage-test"), args.count > i + 2,
               let w = Double(args[i + 1]), let h = Double(args[i + 2]) else {

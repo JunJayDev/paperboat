@@ -17,6 +17,7 @@
 	<key>NSHighResolutionCapable</key><true/>
 	<key>NSPrincipalClass</key><string>NSApplication</string>
 	<key>NSLocalNetworkUsageDescription</key><string>Paperboat Host announces itself on your local network so that Paperboat on another Mac can find it, pair with it and connect.</string>
+	<key>NSAudioCaptureUsageDescription</key><string>Paperboat Host records this Mac’s sound while you listen to it on your iPhone or iPad.</string>
 	<key>NSBonjourServices</key><array><string>_ferry._tcp</string></array>
 </dict>
 </plist>

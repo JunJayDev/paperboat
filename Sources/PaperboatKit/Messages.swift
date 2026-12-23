@@ -81,6 +81,28 @@ public struct Hello: Codable {
     /// `sendingFiles`, `sendingFailed` and `.file` frames toward it.
     public var hostFiles: Bool?
 
+    // What the remote and files pages need, a capability each (set after init).
+    // MARK: Sound remote (sound)
+    /// True when the client takes the Mac's sound remote: `soundState`,
+    /// `soundApps` and `soundListening`, and sound frames without a stage.
+    public var soundRemote: Bool?
+
+    // MARK: Screen remote (screen)
+    /// True when the client takes `screenState` and sends the screen
+    /// remote's messages (`screenStatus` and the rest) to a host whose
+    /// `Welcome.screenRemote` is true.
+    public var screenRemote: Bool?
+
+    // MARK: Mac tools (tools)
+    /// True when the client takes the Remote tab's tools (`HostMessage.tools`):
+    /// the Mac's status, its running apps, links, and how to wake it.
+    public var tools: Bool?
+
+    // MARK: Folders (folders)
+    /// True when the client takes `HostMessage.folders` and the `.file`
+    /// frames of `FolderRequest.read`.
+    public var folders: Bool?
+
     public init(version: Int, clientName: String, language: String? = Language.code, handOver: Bool? = nil,
                 displays: [String]? = nil, video: VideoLimits? = nil, device: String? = nil,
                 multiDevice: Bool? = nil, hostFiles: Bool? = nil) {
@@ -348,6 +370,68 @@ public enum ClientMessage: Codable {
     /// the host to learn which side this Mac is on. Sent only to a host
     /// whose `Welcome.handOver` is true.
     case crossing(PointerCrossing)
+
+    // The remote and files pages. Sent only to a host whose Welcome says it takes them.
+    // MARK: Sound remote (sound)
+    /// Be told the Mac's sound output (`soundState`) and the apps playing
+    /// (`soundApps`), now and on every change; false stops.
+    case soundWatch(Bool)
+    /// Set the Mac's output volume, 0 to 1.
+    case soundVolume(Double)
+    case soundMute(Bool)
+    /// Play to this output device (`SoundOutput.id`).
+    case soundOutput(String)
+    /// Press one of the keyboard's playback keys on the Mac.
+    case soundKey(MediaKey)
+    /// Send this app's sound, or all of the Mac's, in sound frames as the
+    /// stage's is sent, without a window; nil stops. Answered with
+    /// `soundListening`.
+    case soundListen(SoundListen?)
+    /// Ask what the Mac plays, and whether it does now. Only to a host whose
+    /// `Welcome.nowPlaying` is true, which answers it with
+    /// `HostMessage.nowPlaying`.
+    case nowPlaying
+
+    // MARK: Screen remote (screen)
+    /// Ask how the Mac's screen is: its displays' brightness and Keep
+    /// Awake. Answered with `screenState`, as every case below is.
+    case screenStatus
+    /// Set a display's brightness, 0 to 1.
+    case screenBrightness(display: UInt32, level: Double)
+    /// A display one step brighter or darker, as a brightness key makes it:
+    /// for one whose level the host cannot read (`ScreenDisplay.brightness`
+    /// nil).
+    case screenBrightnessStep(display: UInt32, up: Bool)
+    /// Turn the displays off, lock the screen, or put the Mac to sleep.
+    case screenAction(ScreenAction)
+    /// Keep the Mac and its display awake for `seconds` (nil: until turned
+    /// off; see `KeepAwake.accepts`), or with `on` false no longer.
+    case screenKeepAwake(on: Bool, seconds: Double?)
+    /// Take a picture of the Mac's displays. It comes as files, as copied
+    /// files do: `sendingFiles` with this id and `.file` frames, or
+    /// `sendingFailed`.
+    case screenshot(id: UInt32)
+    /// Take a small picture of (a part of) a window or the Mac's display. Only to a host
+    /// whose `Welcome.screenPictures` is true, which answers it with
+    /// `HostMessage.screenPicture`.
+    case screenPicture(ScreenPictureRequest)
+
+    // MARK: Mac tools (tools)
+    /// The Remote tab's tools: the Mac's status, its running apps, a link
+    /// to open. Only to a host whose `Welcome.tools` is true.
+    case tools(MacToolsRequest)
+
+    // MARK: Folders (folders)
+    /// The Mac's folders (`Folders.swift`). Only to a host whose
+    /// `Welcome.folders` is true.
+    case folders(FolderRequest)
+
+    // MARK: Entire Screen (entire-screen)
+    /// Show one of the Mac's own displays live, or another one of them, or
+    /// (nil) stop (`EntireScreen.swift`). Only to a host whose
+    /// `Welcome.entireScreen` is true, which answers with
+    /// `HostMessage.entireScreen` and then sends pictures of the display.
+    case entireScreen(EntireScreenRequest?)
 }
 
 // MARK: - Host → client
@@ -386,6 +470,40 @@ public struct Welcome: Codable {
     /// (`fetchCopiedFiles`), and takes files only to be saved
     /// (`FileDrop.saveOnly`).
     public var sendsFiles: Bool?
+
+    // What the remote and files pages need, a capability each (set after init).
+    // MARK: Sound remote (sound)
+    /// True when the host takes `soundWatch`, `soundVolume`, `soundMute`,
+    /// `soundOutput`, `soundKey` and `soundListen`.
+    public var soundRemote: Bool?
+    /// True when the host answers `ClientMessage.nowPlaying`.
+    public var nowPlaying: Bool?
+
+    // MARK: Screen remote (screen)
+    /// True when the host answers the screen remote's messages
+    /// (`screenStatus` and the rest) from a client whose
+    /// `Hello.screenRemote` is true, and posts that client's slide keys
+    /// (`SlideKey`) while it has no stage.
+    public var screenRemote: Bool?
+    /// True when the host answers `ClientMessage.screenPicture`.
+    public var screenPictures: Bool?
+
+    // MARK: Mac tools (tools)
+    /// True when the host answers `ClientMessage.tools`. Sent only to a
+    /// client whose `Hello.tools` is true, with `wake`.
+    public var tools: Bool?
+    /// The host's network interfaces, for the client to wake it from sleep
+    /// later (`WakeOnLAN`).
+    public var wake: [WakeTarget]?
+
+    // MARK: Folders (folders)
+    /// True when the host serves its folders: `ClientMessage.folders`.
+    public var folders: Bool?
+
+    // MARK: Entire Screen (entire-screen)
+    /// True when the host shows its own displays live and takes input for
+    /// them: `ClientMessage.entireScreen`.
+    public var entireScreen: Bool?
 
     public init(version: Int, hostName: String, screenRecording: Bool, accessibility: Bool,
                 tailscaleAddress: String? = nil, appIcons: Bool? = nil, desktop: Bool? = nil, handOver: Bool? = nil,
@@ -441,9 +559,12 @@ public struct WindowInfo: Codable, Identifiable, Equatable {
     /// The name of another device that has the window now, from a host
     /// that serves several at once. Fetching it takes it from there.
     public var elsewhere: String?
+    /// How many windows lie in front of it on the Mac: 0 for the front one.
+    /// Nil for one not on screen, and from a host that does not say.
+    public var depth: Int?
 
     public init(id: UInt32, pid: Int32, app: String, bundleID: String?, title: String,
-                width: Double, height: Double, onStage: Bool, minimized: Bool, elsewhere: String? = nil) {
+                width: Double, height: Double, onStage: Bool, minimized: Bool, elsewhere: String? = nil, depth: Int? = nil) {
         self.id = id
         self.pid = pid
         self.app = app
@@ -454,6 +575,7 @@ public struct WindowInfo: Codable, Identifiable, Equatable {
         self.onStage = onStage
         self.minimized = minimized
         self.elsewhere = elsewhere
+        self.depth = depth
     }
 }
 
@@ -856,6 +978,38 @@ public enum HostMessage: Codable {
     /// Another device fetched one of this client's windows. Sent only to
     /// clients whose `Hello.multiDevice` is true; others get a `notice`.
     case windowTaken(WindowTaken)
+
+    // The remote and files pages. Sent only to a client whose Hello says it takes them.
+    // MARK: Sound remote (sound)
+    case soundState(SoundState)
+    /// The apps playing on the Mac, and those listened to.
+    case soundApps([SoundApp])
+    case soundListening(SoundListening)
+    /// The answer to `ClientMessage.nowPlaying`.
+    case nowPlaying(NowPlaying)
+
+    // MARK: Screen remote (screen)
+    /// How the Mac's screen is, in answer to each of the screen remote's
+    /// messages but `screenshot` and `screenPicture`.
+    case screenState(ScreenState)
+    /// The answer to `ClientMessage.screenPicture`.
+    case screenPicture(ScreenPicture)
+
+    // MARK: Mac tools (tools)
+    /// The answer to `ClientMessage.tools`. Only to a client whose
+    /// `Hello.tools` is true.
+    case tools(MacToolsReply)
+
+    // MARK: Folders (folders)
+    /// The answers to `ClientMessage.folders`. Only to a client whose
+    /// `Hello.folders` is true.
+    case folders(FolderReply)
+
+    // MARK: Entire Screen (entire-screen)
+    /// How the entire screen is for this client, in answer to
+    /// `ClientMessage.entireScreen` and whenever it changes after that. Only
+    /// to a client that asked.
+    case entireScreen(EntireScreenInfo)
 }
 
 public enum Farewell: String, Codable {

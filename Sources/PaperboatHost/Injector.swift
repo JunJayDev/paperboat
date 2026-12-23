@@ -4,7 +4,9 @@ import PaperboatKit
 /// Turns the client's mouse, scroll, gesture and key events into real events
 /// on the host. Requires the Accessibility permission.
 final class Injector {
-    private let stage: Stage
+    /// The display the events land on: a stage, or one of this Mac's own
+    /// (Entire Screen), which differ in what is left out (`DisplayInputRules`).
+    private let stage: DisplayTarget
     private let source = CGEventSource(stateID: .hidSystemState)
     /// Smallest observed (host clock − client clock). Adding it to a client
     /// timestamp gives a host timestamp that keeps the spacing between events
@@ -32,10 +34,15 @@ final class Injector {
     /// Moves a window that is dragged by a title bar its app draws itself.
     private let mover: WindowMover
 
-    /// Tells when something else moves this Mac's pointer.
-    private let pointer: PointerGuard
+    /// Tells when something else moves this Mac's pointer. Nil for a display
+    /// of this Mac's: there the pointer is everybody's.
+    private let pointer: PointerGuard?
 
-    init(stage: Stage, pointer: PointerGuard) {
+    /// Asked before anything that goes to the window under a point: false
+    /// when that window is not one the client sees (`WindowDirector.makeWay`).
+    var makeWay: ((CGPoint) -> Bool) = { _ in true }
+
+    init(stage: DisplayTarget, pointer: PointerGuard?) {
         self.stage = stage
         self.pointer = pointer
         self.mover = WindowMover(stage: stage)
@@ -72,16 +79,20 @@ final class Injector {
         // is the client's pointer held still by a program that shares the
         // mouse; see `PointerGuard`. A held button is someone dragging in a
         // fetched window: that goes on.
-        if e.kind == .move, buttonsDown.isEmpty, pointer.othersMoving {
+        if e.kind == .move, buttonsDown.isEmpty, pointer?.othersMoving == true {
             lastMouse = CGPoint(x: e.x, y: e.y)
             return
         }
         // A press on the desktop would push every window aside (see
         // `ServerWindow.desktop`); it is left out, and its drags and release.
         let global = stage.global(CGPoint(x: e.x, y: e.y))
-        if e.kind == .down, ServerWindow.desktop(at: global, margin: 6) {
+        if e.kind == .down, stage.inputRules.dropsDesktopPresses, ServerWindow.desktop(at: global, margin: 6) {
             droppedPresses.insert(e.button)
             Log.info(String(format: "mouse: press at %.0f,%.0f is on the desktop; left out", global.x, global.y))
+            return
+        }
+        if e.kind == .down, !makeWay(global) {
+            droppedPresses.insert(e.button)
             return
         }
         if e.kind == .drag || e.kind == .up, droppedPresses.contains(e.button) {
@@ -167,6 +178,7 @@ final class Injector {
             if let field = CGEventField(rawValue: field) { event.setIntegerValueField(field, value: 0) }
         }
         event.location = stage.global(CGPoint(x: e.x, y: e.y))
+        guard makeWay(event.location) else { return }
         event.timestamp = timestamp(e.time)
         event.postAsPaperboat()
     }
@@ -199,6 +211,7 @@ final class Injector {
     /// would have produced: continuous, in points, with its place in the
     /// gesture, so that lists rubber-band and coast as they do on a Mac.
     func scroll(_ e: ScrollEvent) {
+        guard makeWay(stage.global(CGPoint(x: e.x, y: e.y))) else { return }
         let time = timestamp(e.time)
         movePointer(to: stage.global(CGPoint(x: e.x, y: e.y)), time: time)
         if e.phase == .began { scrollLeft = .zero }
@@ -219,6 +232,7 @@ final class Injector {
 
     /// A pinch for the app under the pointer.
     func magnify(_ e: MagnifyEvent) {
+        guard makeWay(stage.global(CGPoint(x: e.x, y: e.y))) else { return }
         let time = timestamp(e.time)
         movePointer(to: stage.global(CGPoint(x: e.x, y: e.y)), time: time)
         guard let event = TouchEvents.magnify(e.phase, by: e.magnification) else { return }
@@ -233,6 +247,7 @@ final class Injector {
     func tap(_ e: TapEvent) {
         rememberPointer()
         let asked = stage.global(CGPoint(x: e.x, y: e.y))
+        guard makeWay(asked) else { return }
         var point = asked
         if e.button == 0, e.reach > 0 {
             if e.clickCount > 1, let lastTap, hypot(lastTap.asked.x - asked.x, lastTap.asked.y - asked.y) <= e.reach * 2 {
@@ -247,7 +262,7 @@ final class Injector {
                 }
             }
         }
-        guard !ServerWindow.desktop(at: point) else {
+        guard !(stage.inputRules.dropsDesktopPresses && ServerWindow.desktop(at: point)) else {
             Log.info(String(format: "tap: %.0f,%.0f is on the desktop; left out", point.x, point.y))
             return
         }
@@ -318,7 +333,8 @@ final class Injector {
         }
         keysDown.removeAll()
         if let pointerBefore {
-            CGWarpMouseCursorPosition(pointerBefore)
+            // On a display of this Mac's the pointer stays where it was put.
+            if stage.inputRules.returnsPointer { CGWarpMouseCursorPosition(pointerBefore) }
             self.pointerBefore = nil
         }
     }

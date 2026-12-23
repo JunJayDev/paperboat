@@ -50,7 +50,8 @@ import Network
 //                             Xcode's is nine tenths of it
 //   --demo-pictures <dir>     writes those windows' pictures, their icons
 //                             and windows.json into <dir> and exits, without
-//                             serving anything (Scripts/readme-demo.sh)
+//                             serving anything (Scripts/readme-demo.sh);
+//   --demo-size 350x258       with it, every window that size, in points
 //   --first-frame-delay <s>   send the initial layout immediately, but hold
 //                             back its picture to exercise slow first decode
 //   --move-reply early|late|refused
@@ -67,6 +68,12 @@ import Network
 //                             files: a note, a picture and 3 MB of counting
 //                             bytes (byte i is i % 251), made in the
 //                             temporary folder
+//
+//   --windows <n>             that many windows: none (0), the first few, or
+//                             copies of them after the last (25); SIGHUP
+//                             closes the front one
+//   --old                     a host from before the remote: no sound, no
+//                             screen, no small pictures, no status
 //
 // As a Mac on macOS 27 does while its display is captured:
 //
@@ -200,6 +207,38 @@ final class MockHost {
     private var windows: [MockWindow]
     private let scale = 2.0
     private var started = Date()
+
+    // MARK: How many windows, and an old host (watch)
+
+    /// Set by --old.
+    var old = false
+    /// What a copy's number is more than that of its original, once or more.
+    static let copies: UInt32 = 10_000
+    private var closing: DispatchSourceSignal?
+
+    /// --windows: so many, copies of the others where there are not enough.
+    func show(_ count: Int) {
+        let own = windows
+        windows = (0..<max(0, count)).map { index in
+            var window = own[index % own.count]
+            let copy = index / own.count
+            window.id += UInt32(copy) * Self.copies
+            if copy > 0 { window.title += " \(copy + 1)" }
+            return window
+        }
+    }
+
+    /// SIGHUP: someone at the Mac closes the front window.
+    func closeOnSignal() {
+        signal(SIGHUP, SIG_IGN)
+        let source = DispatchSource.makeSignalSource(signal: SIGHUP, queue: queue)
+        source.setEventHandler { [weak self] in
+            guard let self, !self.windows.isEmpty else { return }
+            print("mock: closed at the Mac: \(self.windows.removeFirst().title)")
+        }
+        source.resume()
+        closing = source
+    }
     private let name: String
     private let sound: MockSound
     /// Set by --demo: what the windows look like.
@@ -254,6 +293,10 @@ final class MockHost {
             self.listener.start(keys: self.keys())
         }
         pairing.start()
+        // Entire Screen (entire-screen): the desktop it shows is made of these windows.
+        MockEntireScreen.shared.windowsNow = { [weak self] in self?.windows ?? [] }
+        MockEntireScreen.shared.demo = demo
+        MockEntireScreen.shared.listenForSignals()
         Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in self?.render(force: true) }
         Timer.scheduledTimer(withTimeInterval: 1.0 / 60, repeats: true) { [weak self] _ in self?.render(force: false) }
     }
@@ -371,6 +414,7 @@ final class MockHost {
             windows[index].holder = nil
         }
         client.encoder = nil
+        MockEntireScreen.shared.stop(client)
         if soundClient === client {
             soundClient = nil
             sound.clientGone()
@@ -421,9 +465,30 @@ final class MockHost {
 
     /// A device taken on: what the host says first.
     private func welcome(_ client: MockClient, _ hello: Hello) {
-        client.send(.welcome(Welcome(version: Paperboat.protocolVersion, hostName: name, screenRecording: true,
-                                     accessibility: true, tailscaleAddress: nil, appIcons: true, desktop: true, handOver: true, apps: true,
-                                     videoLimits: true, files: true, multiDevice: single ? nil : true, sendsFiles: true)))
+        var welcome = Welcome(version: Paperboat.protocolVersion, hostName: name, screenRecording: true,
+                              accessibility: true, tailscaleAddress: nil, appIcons: true, desktop: true, handOver: true, apps: true,
+                              videoLimits: true, files: true, multiDevice: single ? nil : true, sendsFiles: true)
+        // MARK: Sound remote (sound)
+        welcome.soundRemote = old ? nil : true
+        welcome.nowPlaying = old ? nil : true
+
+        // MARK: Screen remote (screen)
+        welcome.screenRemote = old ? nil : true
+        welcome.screenPictures = old ? nil : true
+
+        // MARK: Mac tools (tools)
+        if hello.tools == true, !old {
+            welcome.tools = true
+            welcome.wake = MockTools.wake
+        }
+
+        // MARK: Folders (folders)
+        MockFolders.shared?.welcome(client, hello, &welcome)
+
+        // MARK: Entire Screen (entire-screen)
+        if MockEntireScreen.shared.offered { welcome.entireScreen = true }
+
+        client.send(.welcome(welcome))
         if let video = hello.video { print("mock: video limits \(video)") }
         soundClient = client
         sound.hello(client.connection, version: hello.version)
@@ -449,16 +514,20 @@ final class MockHost {
     // MARK: Messages
 
     private func handle(_ message: ClientMessage, from client: MockClient) {
+        // Entire Screen (entire-screen): while a device looks at a display, its input lands there.
+        if MockEntireScreen.shared.take(message, from: client, windows: &windows, admitted: { input, what in
+            self.admitted(input, from: client, what)
+        }) { return }
         switch message {
         case .hello:
             break // Taken by `admit`.
         case .listWindows:
-            let list = windows.map { window in
+            let list = windows.enumerated().map { depth, window in
                 let elsewhere = window.holder == client.number ? nil : self.client(window.holder)?.name
                 return WindowInfo(id: window.id, pid: window.pid, app: window.app, bundleID: window.bundleID ?? "mock.\(window.app.lowercased())",
                                   title: window.title, width: (window.frame ?? window.home).width, height: (window.frame ?? window.home).height,
                                   onStage: window.holder == client.number && window.frame != nil, minimized: false,
-                                  elsewhere: client.multiDevice ? elsewhere : nil)
+                                  elsewhere: client.multiDevice ? elsewhere : nil, depth: depth)
             }
             var seen = Set<Int32>()
             let icons = windows.filter { seen.insert($0.pid).inserted }.compactMap { window in
@@ -520,6 +589,8 @@ final class MockHost {
                 client.send(.preview(WindowPreview(windowID: window.id, jpeg: jpeg, width: Int(pixels.width), height: Int(pixels.height))))
             }
         case .pull(let id, _, let screen, let frame):
+            // Entire Screen (entire-screen): a window fetched ends it.
+            MockEntireScreen.shared.stop(client)
             print("mock: pull \(id) screen \(Int(screen.visibleWidth))x\(Int(screen.visibleHeight)) @\(screen.scale)x frame \(frame.map { "\(Int($0.x)),\(Int($0.y)) \(Int($0.width))x\(Int($0.height))" } ?? "none")")
             guard index(of: id) != nil else {
                 return client.send(.pulled(windowID: id, ok: false, message: "That window no longer exists."))
@@ -730,6 +801,45 @@ final class MockHost {
             finishDropIfComplete(drop.id, of: client)
         case .videoDelay, .raw:
             break
+
+        // MARK: Sound remote (sound)
+        case .soundWatch, .soundVolume, .soundMute, .soundOutput, .soundKey, .soundListen, .nowPlaying:
+            MockSoundRemote.shared.handle(message, from: client.connection, name: client.name)
+
+        // MARK: Screen remote (screen)
+        case .screenStatus, .screenBrightness, .screenBrightnessStep, .screenAction, .screenKeepAwake, .screenshot, .screenPicture:
+            MockScreen.shared.handle(message, for: client, windows: windows, demo: demo)
+
+        // MARK: Mac tools (tools)
+        case .tools(let request):
+            MockTools.shared.handle(request, chinese: demo?.inChinese == true) { client.send(.tools($0)) }
+
+        // MARK: Folders (folders)
+        case .folders(let request):
+            guard let folders = MockFolders.shared else { return print("mock: folders asked for without --folders") }
+            folders.handle(request, from: client) { drop in
+                // Files sent into a folder: counted as any drop's (MockFolders.swift).
+                client.drops[drop.id] = (drop, Array(repeating: 0, count: drop.files.count))
+                self.finishDropIfComplete(drop.id, of: client)
+            }
+
+        // MARK: Entire Screen (entire-screen)
+        case .entireScreen(let request):
+            guard MockEntireScreen.shared.offered else { return print("mock: entire screen asked for, which this host does not offer") }
+            if request != nil, client.stage != nil || windows.contains(where: { $0.holder == client.number }) {
+                // One picture at a time: its fetched windows go home first, as on the host.
+                print("mock: entire screen: \(client.name)'s windows go home first")
+                for index in windows.indices where windows[index].holder == client.number {
+                    windows[index].frame = nil
+                    windows[index].holder = nil
+                }
+                client.menu = nil
+                client.dialog = nil
+                client.stage = nil
+                client.encoder = nil
+                client.send(.stageClosed)
+            }
+            MockEntireScreen.shared.show(request, to: client)
         }
     }
 
@@ -1141,7 +1251,10 @@ if let directory = option("--demo-pictures") {
     do {
         try DemoWindows(dark: option("--appearance") == "dark", language: option("--demo-language"), set: windowSet,
                         font: option("--demo-font").flatMap(Double.init))
-            .export(to: URL(fileURLWithPath: directory))
+            .export(to: URL(fileURLWithPath: directory), size: option("--demo-size").flatMap { text in
+                let sides = text.split(separator: "x").compactMap { Double($0) }
+                return sides.count == 2 ? CGSize(width: sides[0], height: sides[1]) : nil
+            })
         exit(0)
     } catch {
         print("mock: could not write the demo pictures: \(error)")
@@ -1170,6 +1283,9 @@ do {
               let edge = ScreenEdge(rawValue: parts[2]), let along = Double(parts[3]) else { return nil }
         return (after, id, edge, along, parts.count > 4 ? parts[4] : nil)
     }
+    host.old = arguments.contains("--old")
+    if let count = option("--windows").flatMap(Int.init) { host.show(count) }
+    host.closeOnSignal()
     host.start()
     sound.start()
     let wiredRoute: WiredBridge.Route? = arguments.contains("--wired") ? .usb

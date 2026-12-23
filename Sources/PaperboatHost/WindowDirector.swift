@@ -24,8 +24,12 @@ final class WindowDirector {
     /// anything fetched: a dictation app's bar that follows the display in
     /// use, say. Kept out of the picture and the list of the stage's apps.
     private var overlayApps: Set<pid_t> = []
-    /// Called off the main queue when `overlayApps` changes.
-    var onOverlaysChanged: ((Set<pid_t>) -> Void)?
+    /// The windows on the stage that came to it by themselves and have not
+    /// gone home yet (`StageStrays`): not in the picture, nor in what the
+    /// client is told.
+    private var strays: Set<CGWindowID> = []
+    /// Called off the main queue when `overlayApps` or `strays` changes.
+    var onLeftOutChanged: ((Capture.LeftOut) -> Void)?
 
     /// What became of a pulled window that is no longer on the stage.
     private enum Absence {
@@ -49,56 +53,130 @@ final class WindowDirector {
     /// part of the stage, or found to be there already.
     private var arranged: Set<CGWindowID> = []
 
-    /// Where the windows that existed before the stage were then. macOS
-    /// remembers, for every arrangement of displays it has seen, where each
-    /// window was, and puts windows back there when the arrangement returns.
-    /// A stage is such an arrangement: a window that was fetched once comes
-    /// back to the stage by itself the next time one is made, though nobody
-    /// asked for it. Those are sent home again; see `sendHomeStrays`.
+    /// Where the windows that existed before the stage were then. A window
+    /// that comes back to the stage by itself, as macOS brings windows back
+    /// to an arrangement of displays it has seen, is sent home again; see
+    /// `StageStrays` and `sendHomeStrays`.
     private var before: [CGWindowID: (pid: pid_t, frame: CGRect)]
-    private var straysSent: [CGWindowID: Int] = [:]
+    private var strayVisits: [CGWindowID: StrayVisits] = [:]
+    /// Windows about to be pulled: one that is on the stage already, by
+    /// itself, is not sent home from under the pull.
+    private var expected: Set<CGWindowID> = []
+    /// A hung app holds up only its own window.
+    private let strayQueue = DispatchQueue(label: "paperboat.strays", qos: .userInitiated, attributes: .concurrent)
     private let created = uptime()
-    /// The system has put its windows back within a second or two; after
-    /// that, a window that moves to the stage was moved there on purpose.
-    private static let strayTime = 5.0
 
-    /// `windowsBefore`: the on-screen windows as they were just before the
-    /// stage was made.
+    /// `windowsBefore`: every window as it was just before the stage was
+    /// made, on screen or not (a hidden app's, a minimized one, another
+    /// Space's), since any of them may come back to the stage later.
     init(stage: Stage, windowsBefore: [ServerWindow] = []) {
         self.stage = stage
         before = Dictionary(windowsBefore.filter { $0.layer == 0 }.map { ($0.id, ($0.pid, $0.bounds)) },
                             uniquingKeysWith: { first, _ in first })
     }
 
+    /// These are about to be pulled.
+    func expect(_ ids: Set<CGWindowID>) {
+        lock.withLock { expected.formUnion(ids) }
+    }
+
     /// Call with `lock` held. Takes out of `windows` those the system moved
-    /// to the stage when it appeared, and starts them on their way home.
+    /// to the stage by itself, when it appeared or later, and asks them to go
+    /// home until they have.
     private func sendHomeStrays(_ windows: inout [StageWindow]) {
         guard !before.isEmpty else { return }
-        guard uptime() - created < Self.strayTime else {
-            before.removeAll()
-            return
-        }
+        let now = uptime(), age = now - created
+        let sinceAction = now - lastAction
+        let pulledApps = Set(home.values.map(\.pid))
+        var here: Set<CGWindowID> = []
         windows.removeAll { window in
             guard window.layer == 0, home[window.id] == nil, let was = before[window.id] else { return false }
-            // Ask a few times: an app is busy while its windows are moved.
-            let asked = straysSent[window.id, default: 0]
-            if asked < 4 {
-                straysSent[window.id] = asked + 1
-                absenceQueue.asyncAfter(deadline: .now() + 0.15 * Double(asked)) {
-                    // Fetched in the meantime: then the stage is its place.
-                    self.lock.lock()
-                    let fetched = self.home[window.id] != nil
-                    self.lock.unlock()
-                    guard !fetched, let stray = AXWindow.find(pid: was.pid, windowID: window.id) else { return }
-                    stray.setFrame(was.frame)
-                    if asked == 0 {
-                        Log.info("windows: \(window.id) (\(window.title)) came to the stage by itself; back to \(was.frame)")
-                    }
-                }
+            guard !expected.contains(window.id) else { return true }
+            guard StageStrays.sendsHome(age: age, appHasPulledWindow: pulledApps.contains(was.pid),
+                                        sinceAction: sinceAction) else {
+                // Its app's doing, after the device did something there:
+                // from now on an ordinary window that opened here.
+                before[window.id] = nil
+                return false
+            }
+            here.insert(window.id)
+            if strayVisits[window.id, default: StrayVisits()].onStage(now: now), let visit = strayVisits[window.id] {
+                strayQueue.async { self.sendHome(window, was: was, age: age, visit: visit) }
             }
             return true
         }
+        for id in strays.subtracting(here) { strayVisits[id]?.away() }
+        strays = here
     }
+
+    /// Asks a stray once to go back to where it was. `strayQueue`.
+    private func sendHome(_ window: StageWindow, was: Home, age: Double, visit: StrayVisits) {
+        defer { lock.withLock { strayVisits[window.id]?.answered(now: uptime()) } }
+        let stray = AXWindow.find(pid: was.pid, windowID: window.id)
+        // Fetched in the meantime: then the stage is its place.
+        guard !lock.withLock({ home[window.id] != nil || expected.contains(window.id) }) else { return }
+        let place = homePlace(was.frame)
+        if let stray {
+            stray.limitWait(0.4)
+            stray.setFrame(place)
+        }
+        let left = ServerWindow.lookup(window.id).map { !stage.bounds.contains(CGPoint(x: $0.bounds.midX, y: $0.bounds.midY)) } ?? true
+        // Said for the first visits only: a window may keep coming.
+        guard visit.visits <= 3 else { return }
+        if left {
+            Log.info("windows: \(window.id) (\(window.app): \(window.title)) came to the stage by itself "
+                     + "\(String(format: "%.1f", age)) s after it appeared; back to \(place)"
+                     + (visit.asked > 1 ? ", asked \(visit.asked) times" : ""))
+        } else if visit.asked == 4 {
+            Log.info("windows: \(window.id) (\(window.app): \(window.title)) came to the stage by itself and does not leave "
+                     + "(\(stray == nil ? "its app does not answer" : "it stayed where it was")); not in the picture, still asking")
+        }
+    }
+
+    /// Where a window that was at `frame` before the stage goes back to.
+    private func homePlace(_ frame: CGRect) -> CGRect {
+        var ids = [CGDirectDisplayID](repeating: 0, count: 16)
+        var count: UInt32 = 0
+        CGGetActiveDisplayList(16, &ids, &count)
+        // The main display comes first in the list.
+        return StageStrays.place(for: frame, displays: ids.prefix(Int(count)).filter { !stage.displayIDs.contains($0) }.map(CGDisplayBounds))
+    }
+
+    /// Before a press, a tap or a scroll at `point` (global): what is there
+    /// must not be a stray, which the client does not see and did not mean.
+    /// One in front of the client's window goes behind it. False when it
+    /// could not be put there; the input is then left out.
+    func makeWay(at point: CGPoint) -> Bool {
+        let (strays, pulled) = lock.withLock { (self.strays, Set(home.values.map(\.pid))) }
+        guard !strays.isEmpty else { return true }
+        let cursor = Int(CGWindowLevelForKey(.cursorWindow))
+        func windows() -> [ServerWindow] {
+            ServerWindow.onScreen().filter { $0.layer >= 0 && $0.layer < cursor && $0.alpha > 0.01 && $0.bounds.contains(point) }
+        }
+        let there = windows()
+        guard let top = there.first, strays.contains(top.id) else { return true }
+        // A scroll is many events; one that cannot get through is not tried
+        // for each of them.
+        guard uptime() - lastWayTry > 0.5 else { return false }
+        lastWayTry = uptime()
+        if let mine = there.first(where: { !strays.contains($0.id) && pulled.contains($0.pid) }),
+           let window = AXWindow.find(pid: mine.pid, windowID: mine.id) {
+            window.focus()
+            let deadline = uptime() + 0.4
+            while uptime() < deadline {
+                Thread.sleep(forTimeInterval: 0.015)
+                guard let top = windows().first, strays.contains(top.id) else {
+                    Log.info("windows: \(mine.id) in front of \(top.id), which came to the stage by itself, for the client's click")
+                    return true
+                }
+            }
+        }
+        Log.info("windows: \(top.id), which came to the stage by itself, lies over the client's click; the click is left out")
+        return false
+    }
+
+    /// Session queue.
+    private var lastWayTry = -Double.infinity
 
     // MARK: Catalog
 
@@ -140,31 +218,93 @@ final class WindowDirector {
         return info
     }
 
+    /// What each app says its windows are, for the lists of all devices.
+    private static let answers = AppAnswers<[AXWindow.Facts]> { work in answerQueue.async(execute: work) }
+    private static let answerQueue = DispatchQueue(label: "paperboat.catalog", qos: .userInitiated, attributes: .concurrent)
+    private static let slowApps = SlowApps()
+
+    /// Says in the log which app is slow to list its windows: once, until it
+    /// has been quick again.
+    private final class SlowApps {
+        private let lock = NSLock()
+        private var slow: Set<pid_t> = []
+
+        func took(_ seconds: Double, answered: Bool, pid: pid_t) {
+            let late = !answered || seconds > 1
+            let news = lock.withLock {
+                if !late { slow.remove(pid) }
+                return late && slow.insert(pid).inserted
+            }
+            guard news else { return }
+            let name = NSRunningApplication(processIdentifier: pid)?.bundleIdentifier ?? "\(pid)"
+            Log.info("windows: \(name) " + (answered ? "took" : "gave no answer in")
+                     + String(format: " %.1f s to list its windows; listed as it was before until then", seconds))
+        }
+    }
+
     /// Every window the user could pull: the standard windows of ordinary apps,
     /// on any desktop, minimized ones included.
     static func catalog(stageBounds: CGRect?, iconSide: Int = 64) -> (windows: [WindowInfo], icons: [AppIcon]) {
         var windows: [WindowInfo] = []
         var icons: [AppIcon] = []
-        for app in NSWorkspace.shared.runningApplications where app.activationPolicy == .regular {
+        let depths = depths()
+        let apps = NSWorkspace.shared.runningApplications.filter {
             // Paperboat's own windows are not for taking; `pull` refuses them too.
-            guard !OwnApps.contains(app.bundleIdentifier, families: ownFamilies) else { continue }
+            $0.activationPolicy == .regular && !OwnApps.contains($0.bundleIdentifier, families: ownFamilies)
+        }
+        // All apps at once, and not waited for long: a slow one (busy, asleep,
+        // hung) is listed as it was before (`AppAnswers`).
+        let said = answers.answers(of: apps.map(\.processIdentifier)) { pid in
+            let asked = uptime()
+            let list = AXWindow.facts(of: pid)
+            slowApps.took(uptime() - asked, answered: list != nil, pid: pid)
+            return list
+        }
+        var server: [pid_t: [ServerWindow]]?
+        func onStage(_ frame: CGRect) -> Bool { stageBounds?.contains(CGPoint(x: frame.midX, y: frame.midY)) ?? false }
+        let found = apps.map { app -> [WindowInfo] in
             let pid = app.processIdentifier
-            var found = false
-            for window in fetchable(of: pid) {
-                guard let id = window.windowID, let frame = window.frame else { continue }
-                let title = window.title
-                windows.append(WindowInfo(
-                    id: id, pid: pid, app: app.localizedName ?? "", bundleID: app.bundleIdentifier,
-                    title: title, width: frame.width, height: frame.height,
-                    onStage: stageBounds?.contains(CGPoint(x: frame.midX, y: frame.midY)) ?? false,
-                    minimized: window.isMinimized))
-                found = true
+            func info(_ id: CGWindowID, _ title: String, _ frame: CGRect, minimized: Bool) -> WindowInfo {
+                WindowInfo(id: id, pid: pid, app: app.localizedName ?? "", bundleID: app.bundleIdentifier,
+                           title: title, width: frame.width, height: frame.height,
+                           onStage: onStage(frame), minimized: minimized, depth: depths[id])
             }
-            if found, let png = Self.iconPNG(app.icon, side: iconSide) {
+            func infos(_ list: [AXWindow.Facts]) -> [WindowInfo] {
+                list.map { info($0.id, $0.title, $0.frame, minimized: $0.minimized) }
+            }
+            let last: [WindowInfo]?
+            switch said[pid] {
+            case .now(let list): return infos(list)
+            case .before(let list): last = infos(list)
+            case .nothing, nil: last = nil
+            }
+            // Every window of the Mac: only when an app is late.
+            let all = server ?? Dictionary(grouping: ServerWindow.all(), by: \.pid)
+            server = all
+            let bounds = Dictionary((all[pid] ?? []).map { ($0.id, $0.bounds) }, uniquingKeysWith: { first, _ in first })
+            return StandInWindows.windows(last: last, seen: (all[pid] ?? []).map {
+                StandInWindows.Seen(id: $0.id, bounds: $0.bounds, title: $0.title, ordinary: depths[$0.id] != nil && $0.alpha > 0.01)
+            }) { info($0.id, $0.title, $0.bounds, minimized: false) }.map { window in
+                var window = window
+                if !window.minimized, let frame = bounds[window.id] { window.onStage = onStage(frame) }
+                return window
+            }
+        }
+        for (app, list) in zip(apps, found) where !list.isEmpty {
+            windows += list
+            let pid = app.processIdentifier
+            if let png = Self.iconPNG(app.icon, side: iconSide) {
                 icons.append(AppIcon(pid: pid, png: png))
             }
         }
         return (windows, icons)
+    }
+
+    /// How many ordinary windows lie in front of each one on screen.
+    private static func depths() -> [CGWindowID: Int] {
+        let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[CFString: Any]] ?? []
+        let ids = list.filter { $0[kCGWindowLayer] as? Int == 0 }.compactMap { $0[kCGWindowNumber] as? CGWindowID }
+        return Dictionary(zip(ids, 0...), uniquingKeysWith: { first, _ in first })
     }
 
     /// The windows of an app that can be fetched: standard windows and
@@ -221,6 +361,7 @@ final class WindowDirector {
     /// handed over by dragging it to the edge goes back to where the drag
     /// began).
     func pull(_ id: CGWindowID, focus: Bool, frame wanted: CGRect? = nil, home homeFrame: CGRect? = nil) throws {
+        defer { lock.withLock { _ = expected.remove(id) } }
         guard let window = locate(id) else { throw PullError.notFound }
         // Not listed, but a client may still name it (an older list, a
         // made-up number): Paperboat's own windows never go.
@@ -361,7 +502,10 @@ final class WindowDirector {
             sendOff(window, id: id, frame: frame, near: fetched.values.first?.frame)
             return
         }
-        guard !area.contains(frame) else { return }
+        guard !area.contains(frame) else {
+            Log.info("windows: \(id) (\(window.title)) opened at \(frame), in sight; left there")
+            return
+        }
         // Mostly in sight already, or lying over a fetched window of its own
         // app: a browser's address bar suggestions, a pop-up drawn as a
         // window, a bubble. Its app put it there on purpose, and moving it
@@ -384,7 +528,7 @@ final class WindowDirector {
 
     /// How long after something done on the client a window that opens is
     /// taken as its doing: a link that opens a window, a new document.
-    private static let userTime = 3.0
+    private static let userTime = StageStrays.userTime
     private var lastAction = -Double.infinity
 
     /// The client pressed, tapped, typed or opened an app at `time`.
@@ -447,7 +591,12 @@ final class WindowDirector {
             // was; moving it again would take it from its place.
             guard !ids.contains(window.id) else { continue }
             guard !appInfo(window.pid).chrome, let ax = AXWindow.find(pid: window.pid, windowID: window.id) else { continue }
-            ax.setPosition(CGPoint(x: main.minX + 40, y: main.minY + 60))
+            // One that was on the Mac before the stage goes where it was.
+            if let was = lock.withLock({ before[window.id] }) {
+                ax.setFrame(homePlace(was.frame))
+            } else {
+                ax.setPosition(CGPoint(x: main.minX + 40, y: main.minY + 60))
+            }
         }
     }
 
@@ -551,6 +700,7 @@ final class WindowDirector {
                 title: window.title, app: app.name))
         }
         lock.lock()
+        let leftOutBefore = Capture.LeftOut(apps: overlayApps, windows: strays)
         sendHomeStrays(&result)
         for index in result.indices where home[result[index].id] != nil {
             result[index].pulled = true
@@ -581,11 +731,12 @@ final class WindowDirector {
                 absenceQueue.async { self.bringIntoView(window.id, pid: window.pid) }
             }
         }
+        let leftOut = Capture.LeftOut(apps: overlayApps, windows: strays)
         lock.unlock()
+        if leftOut != leftOutBefore { onLeftOutChanged?(leftOut) }
         if let overlaysChanged {
             let names = overlaysChanged.map { appInfo($0).name }.sorted()
             Log.info("windows: floating windows of \(names.isEmpty ? "no app" : names.joined(separator: ", ")) left out of the stage")
-            onOverlaysChanged?(overlaysChanged)
         }
 
         // A pulled window that has left the stage was either minimized or is

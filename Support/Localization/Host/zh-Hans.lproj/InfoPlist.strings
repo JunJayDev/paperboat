@@ -1,1 +1,2 @@
 "NSLocalNetworkUsageDescription" = "Paperboat Host 在本地网络上公布自己，好让另一台 Mac 上的 Paperboat 找到它、和它配对并连接。";
+"NSAudioCaptureUsageDescription" = "你在 iPhone 或 iPad 上收听这台 Mac 的声音时，Paperboat Host 会录制这些声音。";

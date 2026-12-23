@@ -4,8 +4,13 @@ import PaperboatKit
 /// Capture → encode → send, plus the window layout that goes with each
 /// picture.
 final class VideoPipeline {
-    private let stage: Stage
-    private let director: WindowDirector
+    private let stage: DisplayTarget
+    /// Nil for a display of this Mac's (Entire Screen): the whole picture is
+    /// sent, with no layout of windows.
+    private let director: WindowDirector?
+    private let content: Capture.Content
+    /// Called on some queue when the capture ended by itself.
+    var onCaptureStopped: ((Error?) -> Void)?
     private let connection: PaperboatConnection
     private let fps: Int
     private let queue = DispatchQueue(label: "paperboat.video", qos: .userInteractive)
@@ -89,9 +94,11 @@ final class VideoPipeline {
         var since = uptime()
     }
 
-    init(stage: Stage, director: WindowDirector, connection: PaperboatConnection, fps: Int, bitrate: Int) {
+    init(stage: DisplayTarget, director: WindowDirector?, connection: PaperboatConnection, fps: Int, bitrate: Int,
+         content: Capture.Content = .stage) {
         self.stage = stage
         self.director = director
+        self.content = content
         self.connection = connection
         self.fps = fps
         self.rate = RateControl(ceiling: bitrate, floor: 1_500_000, now: uptime(),
@@ -101,28 +108,33 @@ final class VideoPipeline {
     }
 
     func start(completion: @escaping (Error?) -> Void) {
-        let capture = Capture(stage: stage, fps: fps)
+        let capture = Capture(stage: stage, fps: fps, content: content)
         capture.onFrame = { [weak self] buffer, time in
             guard let self else { return }
             // Taken right as the picture arrives, so the layout matches it
             // as nearly as it can; `settle` sees to the rest.
-            let layout = self.director.stageLayout()
+            let layout = self.director?.stageLayout()
             let arrived = uptime()
             self.queue.async {
                 self.stats.captured += 1
                 self.stats.captureSeconds += max(0, arrived - Double(time) / 1e9)
-                self.latest = Picture(buffer: buffer, captureTime: time, layout: self.settle(layout, in: buffer))
+                self.latest = Picture(buffer: buffer, captureTime: time,
+                                      layout: layout.map { self.settle($0, in: buffer) } ?? Self.noWindows)
                 self.movedSince = nil
                 self.dirty = true
                 self.pump()
             }
         }
-        capture.onStopped = { error in
+        capture.onStopped = { [weak self] error in
             Log.error("video: capture ended: \(String(describing: error))")
+            self?.onCaptureStopped?(error)
         }
         // A floating bar of an app that has nothing here (a dictation app's,
-        // say) stays out of the picture.
-        director.onOverlaysChanged = { [weak capture] pids in capture?.leaveOut(pids) }
+        // say) stays out of the picture, and so does a window that came to
+        // the stage by itself. Asked once now, for the first picture: such a
+        // window is usually there before the stage is ready.
+        director?.onLeftOutChanged = { [weak capture] what in capture?.leaveOut(what) }
+        _ = director?.stageLayout()
         queue.async {
             self.capture = capture
             if let slow = SlowLink.commandLineRate {
@@ -151,6 +163,14 @@ final class VideoPipeline {
             self.slowLink = nil
         }
     }
+
+    /// Entire Screen: the Mac's pointer in the picture, or not.
+    func showPointer(_ shows: Bool) {
+        queue.async { self.capture?.showPointer(shows) }
+    }
+
+    /// The layout of a display shown whole: none.
+    private static let noWindows = StageLayout(windows: [], minimized: [])
 
     /// The client lost its place (new connection, decode error): start over
     /// with a picture that needs no predecessor.
@@ -257,7 +277,7 @@ final class VideoPipeline {
             refinesLeft -= 1
             stats.refined += 1
             submit(latest, refining: true)
-        } else if now - lastLayoutCheck > 0.05 {
+        } else if let director, now - lastLayoutCheck > 0.05 {
             // A layout change with no change in pixels (a retitled window)
             // produces no picture, so check on a timer too.
             lastLayoutCheck = now
@@ -351,15 +371,22 @@ final class VideoPipeline {
     private func submit(_ picture: Picture, refining: Bool = false) {
         seq &+= 1
         let number = seq
-        if picture.layout != sentLayout {
-            sentLayout = picture.layout
-            connection.send(HostMessage.geometry(Geometry(frameSeq: number, windows: picture.layout.windows,
-                                                          minimized: picture.layout.minimized)))
-            onLayout?(picture.layout)
+        let region: PixelRect
+        if director == nil {
+            // A display of this Mac's: all of the picture, and no layout.
+            region = PixelRect(x: 0, y: 0, width: CVPixelBufferGetWidth(picture.buffer),
+                               height: CVPixelBufferGetHeight(picture.buffer))
+        } else {
+            if picture.layout != sentLayout {
+                sentLayout = picture.layout
+                connection.send(HostMessage.geometry(Geometry(frameSeq: number, windows: picture.layout.windows,
+                                                              minimized: picture.layout.minimized)))
+                onLayout?(picture.layout)
+            }
+            // An empty stage has nothing worth a picture.
+            guard let box = bounds(of: picture.layout.windows) else { return }
+            region = policy.region(around: box, now: uptime())
         }
-        // An empty stage has nothing worth a picture.
-        guard let box = bounds(of: picture.layout.windows) else { return }
-        let region = policy.region(around: box, now: uptime())
         let expectedFPS = max(1, min(fps, frameRateLimit ?? fps))
         if encoder == nil || encoderSize != (region.width, region.height) {
             encoder?.finish()

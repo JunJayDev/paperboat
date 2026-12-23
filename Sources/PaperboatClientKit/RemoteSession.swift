@@ -123,6 +123,58 @@ public final class RemoteSession {
     /// A picture every now and then: capture to screen delay in seconds, and
     /// bits per second, over the last few seconds.
     public var onStats: ((Double, Double) -> Void)?
+
+    // The remote and files pages: what the host tells them (main queue).
+    // MARK: Sound remote (sound)
+    /// The Mac's sound output, the apps playing there, and what is sent
+    /// without a window (`Hello.soundRemote`).
+    public var onSoundState: ((SoundState) -> Void)?
+    public var onSoundApps: (([SoundApp]) -> Void)?
+    public var onSoundListening: ((SoundListening) -> Void)?
+
+    // MARK: Screen remote (screen)
+    /// How the Mac's screen is (`screenState`), the answer to each of the
+    /// screen remote's messages.
+    public var onScreenState: ((ScreenState) -> Void)?
+
+    /// Main queue. Asks a host whose welcome says `screenRemote` for a
+    /// picture of its displays. It arrives in `folder` (made if need be),
+    /// a file for each display, as copied files do: `progress` (0 to 1) now
+    /// and then, then `done` once, with the files, or nil when they could
+    /// not all come.
+    public func fetchScreenshot(into folder: URL, progress: @escaping (Double) -> Void,
+                                done: @escaping ([URL]?) -> Void) {
+        let id = UInt32.random(in: 1...UInt32.max)
+        guard connection != nil, fetches[id] == nil else { return done(nil) }
+        fetches[id] = Fetch(progress: progress, done: done)
+        fetchLock.withLock { fetchFolders[id] = folder }
+        send(.screenshot(id: id))
+        Log.info("net: asked for a screenshot (\(id))")
+    }
+
+    /// The answers to `ClientMessage.nowPlaying`.
+    public var onNowPlaying: ((NowPlaying) -> Void)?
+
+    /// The answers to `ClientMessage.screenPicture`.
+    public var onScreenPicture: ((ScreenPicture) -> Void)?
+
+    // MARK: Mac tools (tools)
+    /// The host's answers to `ClientMessage.tools`.
+    public var onTools: ((MacToolsReply) -> Void)?
+
+    // MARK: Entire Screen (entire-screen)
+    /// How the entire screen is (`HostMessage.entireScreen`), after it was
+    /// asked for.
+    public var onEntireScreen: ((EntireScreenInfo) -> Void)?
+
+    // MARK: Folders (folders)
+    /// The host's answers about its folders, but for reads (FolderClient.swift).
+    public var onFolders: ((FolderReply) -> Void)?
+    /// Reads of the host's files under way (`readFile`).
+    let folderReads = FolderReads()
+    /// For sending files into a folder (`sendFiles(_:intoFolder:)`).
+    var folderConnection: PaperboatConnection? { connection }
+
     /// Gets the sound, straight from the network queue. Set before `connect`.
     public var audio: AudioPlayer?
 
@@ -296,7 +348,9 @@ public final class RemoteSession {
         case .audio:
             if let (header, samples) = AudioFrameHeader.decode(data) { audio?.receive(header, samples) }
         case .file:
-            if let (header, bytes) = FileChunkHeader.decode(data) { intake.receive(header, bytes) }
+            guard let (header, bytes) = FileChunkHeader.decode(data) else { return }
+            // A piece of a file read from the host's folders, or of files it sends.
+            if header.file == FileRead.frameMark { folderReads.receive(header, bytes) } else { intake.receive(header, bytes) }
         case .control:
             do {
                 handle(try JSONDecoder().decode(HostMessage.self, from: data))
@@ -395,6 +449,35 @@ public final class RemoteSession {
             Log.error("net: the host could not send files \(id)")
             intake.cancel(id)
             DispatchQueue.main.async { self.endFetch(id, with: nil) }
+
+        // MARK: Sound remote (sound)
+        case .soundState(let state):
+            DispatchQueue.main.async { self.onSoundState?(state) }
+        case .soundApps(let apps):
+            DispatchQueue.main.async { self.onSoundApps?(apps) }
+        case .soundListening(let listening):
+            DispatchQueue.main.async { self.onSoundListening?(listening) }
+        case .nowPlaying(let playing):
+            DispatchQueue.main.async { self.onNowPlaying?(playing) }
+
+        // MARK: Screen remote (screen)
+        case .screenState(let state):
+            DispatchQueue.main.async { self.onScreenState?(state) }
+        case .screenPicture(let picture):
+            DispatchQueue.main.async { self.onScreenPicture?(picture) }
+
+        // MARK: Mac tools (tools)
+        case .tools(let reply):
+            DispatchQueue.main.async { self.onTools?(reply) }
+
+        // MARK: Folders (folders)
+        case .folders(let reply):
+            receiveFolders(reply)
+
+        // MARK: Entire Screen (entire-screen)
+        case .entireScreen(let info):
+            Log.info("net: entire screen \(info.state.rawValue), \(info.display?.name ?? "no display") \(info.pixelWidth)x\(info.pixelHeight)")
+            DispatchQueue.main.async { self.onEntireScreen?(info) }
         }
     }
 

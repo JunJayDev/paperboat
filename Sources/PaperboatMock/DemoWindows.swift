@@ -186,6 +186,8 @@ final class DemoWindows {
     /// behind it. `size`: the whole window's, title bar included, when it
     /// was asked for another than its own (a client lays it out to fit).
     func picture(_ id: UInt32, active: Bool, size: CGSize? = nil) -> CGImage? {
+        // A copy made by --windows looks like the window it is of.
+        let id = id % MockHost.copies
         var wanted = size.map { CGSize(width: $0.width.rounded(), height: $0.height.rounded()) }
         if let own = pictures["\(id)-false"], wanted == CGSize(width: Double(own.width) / 2, height: Double(own.height) / 2) {
             wanted = nil
@@ -218,8 +220,9 @@ final class DemoWindows {
     /// `<id>-inactive.png`), its app's icon (`<pid>-icon.png`, 256 pixels)
     /// and `windows.json` (id, pid, app, title, size in points, the menu
     /// bar's titles), for drawing the host's own screen without the mock
-    /// (Scripts/readme-demo.swift).
-    func export(to directory: URL) throws {
+    /// (Scripts/readme-demo.swift). `size`: every window that size, title
+    /// bar included, instead of its own.
+    func export(to directory: URL, size: CGSize? = nil) throws {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         func write(_ image: CGImage, _ name: String) throws {
             let url = directory.appendingPathComponent(name)
@@ -231,11 +234,12 @@ final class DemoWindows {
         }
         var entries: [[String: Any]] = []
         for app in apps {
-            guard let active = picture(app.id, active: true), let inactive = picture(app.id, active: false) else { continue }
+            guard let active = picture(app.id, active: true, size: size),
+                  let inactive = picture(app.id, active: false, size: size) else { continue }
             try write(active, "\(app.id)-active.png")
             try write(inactive, "\(app.id)-inactive.png")
             try icon(pid: app.pid, side: 256)?.write(to: directory.appendingPathComponent("\(app.pid)-icon.png"))
-            let size = windowSize(app.id)
+            let size = size ?? windowSize(app.id)
             entries.append(["id": app.id, "pid": app.pid, "app": app.name, "title": app.title,
                             "width": size.width, "height": size.height,
                             "menus": app.menus.map(\.title)])
@@ -280,6 +284,9 @@ final class DemoWindows {
         }
         if let size {
             window.setFrame(NSRect(origin: .zero, size: size), display: false)
+            if let text = window.contentView as? AgentText {
+                window.title = window.title.replacingOccurrences(of: "[0-9]+×[0-9]+", with: text.grid, options: .regularExpression)
+            }
         } else {
             window.setContentSize(app.size)
         }
@@ -670,9 +677,15 @@ private func rows(_ line: MonoLine, width: Int, words: Bool) -> [[Run]] {
     while index < cells.count {
         let wide = columns(cells[index].character)
         if used + wide > width, row.count > lead {
-            if words, let space = row.lastIndex(where: { $0.character == " " }), space > lead {
+            // Chinese breaks between any two characters, but no row begins
+            // with a mark that ends a phrase.
+            let chinese = wide == 2 || row.last.map { columns($0.character) == 2 } == true
+            if words, !chinese, let space = row.lastIndex(where: { $0.character == " " }), space > lead {
                 index -= row.count - space - 1
                 row.removeSubrange(space...)
+            } else if words, chinese, "，。：；、！？”’）".contains(cells[index].character), row.count > lead + 1 {
+                index -= 1
+                row.removeLast()
             }
             result.append(row)
             let blank: Cell = (" ", cells[index].look)
@@ -807,6 +820,11 @@ private final class AgentText: NSView {
     }
     required init?(coder: NSCoder) { fatalError() }
     override var isFlipped: Bool { true }
+
+    /// Its columns and rows, as Terminal's title says them.
+    var grid: String {
+        "\(columnsIn(bounds.width - 16, size: codeFont))×\(Int((bounds.height - 12) / (codeFont * 1.4).rounded()))"
+    }
 
     private func step(_ verb: String, _ file: String, _ added: String? = nil, _ removed: String? = nil) -> MonoLine {
         var parts = [run("● ", termGreen), run(verb, bold: true), run(" " + file)]

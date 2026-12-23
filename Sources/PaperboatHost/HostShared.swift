@@ -109,7 +109,8 @@ final class HostShared {
     /// is left, the app that was in front is in front again, and then (so
     /// that it reaches that app) the input source is what it was.
     func stageClosed() {
-        guard !sessions.contains(where: \.hasStage) else { return }
+        // Entire Screen (entire-screen): a device looking at a display counts as one with a stage.
+        guard !sessions.contains(where: { $0.hasStage || $0.showsEntireScreen }) else { return }
         lock.lock()
         let front = frontBefore
         frontBefore = nil

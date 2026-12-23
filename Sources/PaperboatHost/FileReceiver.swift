@@ -6,7 +6,8 @@ import PaperboatKit
 /// checks an app among them, as it would one sent by AirDrop).
 enum FileReceiver {
     static func make() -> FileIntake {
-        FileIntake(label: "paperboat.files", destination: { _ in downloads }, finish: markDownloaded)
+        // Files sent into a folder (FolderService) go there; the rest to Downloads.
+        FileIntake(label: "paperboat.files", destination: { FolderService.destination(of: $0) ?? downloads }, finish: markDownloaded)
     }
 
     static var downloads: URL {

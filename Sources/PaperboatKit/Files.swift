@@ -27,6 +27,10 @@ public struct FileDrop: Codable, Equatable {
     /// dropped anywhere; `x` and `y` mean nothing. Only to a host whose
     /// `Welcome.sendsFiles` is true: an older one would drop them.
     public var saveOnly: Bool?
+    /// The folder on the host the files go into instead of Downloads, in a
+    /// `FolderRequest.upload` (Folders.swift); the host checks it as any
+    /// path a client names.
+    public var folder: String?
 
     public init(id: UInt32, x: Double, y: Double, files: [File], saveOnly: Bool? = nil) {
         self.id = id

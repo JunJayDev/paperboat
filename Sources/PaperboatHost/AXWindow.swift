@@ -17,9 +17,55 @@ struct AXWindow {
         return elements.map { AXWindow(element: $0, pid: pid) }
     }
 
+    /// A window as the list for a device needs it.
+    struct Facts {
+        var id: CGWindowID
+        var title: String
+        var frame: CGRect
+        var minimized: Bool
+    }
+
+    /// The windows of an app that can be fetched (as `WindowDirector.fetchable`
+    /// has them), or nil when the app did not answer all of it: some windows
+    /// missing would look like windows closed. Nobody waits for this, so a
+    /// slow app gets the time it needs.
+    static func facts(of pid: pid_t, patience: Float = 5) -> [Facts]? {
+        var silent = false
+        func value<T>(_ element: AXUIElement, _ name: String) -> T? {
+            guard !silent else { return nil }
+            var value: CFTypeRef?
+            let result = AXUIElementCopyAttributeValue(element, name as CFString, &value)
+            if result == .cannotComplete { silent = true }
+            return result == .success ? value as? T : nil
+        }
+        let app = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(app, patience)
+        let elements: [AXUIElement] = value(app, kAXWindowsAttribute) ?? []
+        let facts = elements.compactMap { element -> Facts? in
+            AXUIElementSetMessagingTimeout(element, patience)
+            let window = AXWindow(element: element, pid: pid)
+            guard !silent, let id = window.windowID,
+                  let subrole: String = value(element, kAXSubroleAttribute),
+                  subrole == kAXStandardWindowSubrole as String || subrole == kAXDialogSubrole as String,
+                  let place: AXValue = value(element, kAXPositionAttribute),
+                  let extent: AXValue = value(element, kAXSizeAttribute) else { return nil }
+            var origin = CGPoint.zero, size = CGSize.zero
+            guard AXValueGetValue(place, .cgPoint, &origin), AXValueGetValue(extent, .cgSize, &size),
+                  size.width >= StandInWindows.least.width, size.height >= StandInWindows.least.height else { return nil }
+            let title: String? = value(element, kAXTitleAttribute)
+            let minimized: NSNumber? = value(element, kAXMinimizedAttribute)
+            return Facts(id: id, title: title ?? "", frame: CGRect(origin: origin, size: size), minimized: minimized?.boolValue ?? false)
+        }
+        return silent ? nil : facts
+    }
+
     static func find(pid: pid_t, windowID: CGWindowID) -> AXWindow? {
         windows(of: pid).first { $0.windowID == windowID }
     }
+
+    /// How long this window's app may take over each request; the system's
+    /// own limit is six seconds.
+    func limitWait(_ seconds: Float) { AXUIElementSetMessagingTimeout(element, seconds) }
 
     var windowID: CGWindowID? {
         var id: CGWindowID = 0
@@ -152,6 +198,14 @@ struct ServerWindow {
             window.layer >= 0 && window.layer < cursor && window.alpha > 0.01
                 && window.bounds.insetBy(dx: -margin, dy: -margin).contains(point)
         }
+    }
+
+    /// Every window, on screen or not: a hidden app's, a minimized one,
+    /// another Space's.
+    static func all() -> [ServerWindow] {
+        guard let list = CGWindowListCopyWindowInfo([.optionAll, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]]
+        else { return [] }
+        return list.compactMap(ServerWindow.init(info:))
     }
 
     static func lookup(_ id: CGWindowID) -> ServerWindow? {

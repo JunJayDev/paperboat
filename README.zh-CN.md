@@ -42,7 +42,7 @@
 </tr>
 </table>
 
-## iPhone 与 iPad 版
+## iPhone、iPad 与 Apple Watch 版
 
 Paperboat 的 iPhone / iPad 版现已上架 [App Store](https://apps.apple.com/app/id6845955362)（需要 iOS / iPadOS 18 及以上）。配合 Mac 端 Paperboat 使用，可以把单个 Mac 窗口直接带到 iPhone、iPad 或 iPhone Duo 上，按手头设备的屏幕自然排版。
 
@@ -56,12 +56,16 @@ Paperboat 的 iPhone / iPad 版现已上架 [App Store](https://apps.apple.com/a
 - **实时重排，不缩小桌面**：每个 Mac 应用按设备屏幕或窗口尺寸重新排版；横竖屏切换、拉角缩放或弹出键盘时，界面实时自适应。
 - **iPad 原生多窗口**：每个带过来的 Mac 窗口都是真正的 iPadOS 窗口，最多同时开 4 个，与 Safari、备忘录等原生应用并排使用。
 - **触控、键盘与画中画**：完整触控手势、本地键盘与中文输入法直输、Mac 快捷键栏（⌘、Esc、Tab、功能键）、外接键鼠、文件拖放，以及后台画中画实时查看。
+- **整个屏幕、声音与文件**：打开 Mac 的整个屏幕，程序坞和菜单栏都在；调节声音和亮度，直接播放文件夹里的音乐和视频，也可以下载文件。
+- **Apple Watch**：抬手就能看到 Mac 上打开的任意窗口，还能调音量、给 PPT 翻页、锁定屏幕。手表通过 iPhone 连接 Mac。
 - **局域网、Tailscale 或 USB 直连**：在家连局域网，出门走 Tailscale，也可以直接插 USB 线零网络直连。
-- **定价**：免费下载、连接并查看窗口；一次买断完整访问权限（美区 $0.99，无订阅）即可在同账号的 iPhone 和 iPad 上解锁触控、打字、多窗口与画中画。
+- **定价**：免费下载、连接并查看窗口；一次买断完整访问权限（美区 $0.99，无订阅）即可在同账号的设备上解锁触控、打字、多窗口、画中画，以及手表上的控制。
+
+整个屏幕、声音、文件和 Apple Watch 功能需要 Mac 上装有 Paperboat 0.7.0 或更高版本。
 
 ## 工作原理
 
-您最多可以同时连接 4 台 Mac，窗口和应用按 Mac 分组显示。运行 Paperboat Host 0.5.0 的 Mac 也可以同时向最多 4 台设备共享窗口。另一台设备打开您正在使用的窗口时，只有这个窗口会转到那台设备上，其他窗口留在原处。
+您最多可以同时连接 4 台 Mac，窗口和应用按 Mac 分组显示。运行 Paperboat Host 0.5.0 或更高版本的 Mac 也可以同时向最多 4 台设备共享窗口。另一台设备打开您正在使用的窗口时，只有这个窗口会转到那台设备上，其他窗口留在原处。
 
 当您打开第一个远程窗口时，Paperboat Host 会在另一台 Mac 上为您的设备创建一个虚拟显示器。它将窗口所在区域编码为 HEVC 视频，连同声音、菜单和指针形状一起传回。通过 Tailscale 连接时，Paperboat 会先以较低的码率传输，再根据网络状况调整。
 
@@ -106,7 +110,7 @@ Paperboat Host 需要在「系统设置」中获取两项权限：「屏幕与�
 <summary><b>Paperboat 会收集哪些信息？有哪些数据会离开我的 Mac？</b></summary>
 <br>
 
-不会向我们发送任何信息。Paperboat 无需账号，没有我们的服务器，也不包含任何统计分析或追踪。所有流量仅在您的两台 Mac 之间通过局域网或 Tailscale 传输。
+不会向我们发送任何信息。Paperboat 无需账号，没有我们的服务器，也不包含任何统计分析或追踪。所有流量仅在您自己的设备之间通过局域网或 Tailscale 传输。
 
 </details>
 
@@ -199,4 +203,4 @@ Scripts/build.sh     # build and sign the apps into build/
 
 Paperboat 是采用 [GNU General Public License](LICENSE) 第 3 版许可协议的自由软件。
 
-<sub>Mac、macOS 和 App Store 是 Apple Inc. 的商标；Tailscale 和 BlackHole 归其各自所有者所有；Paperboat 与上述各方均无关联。</sub>
+<sub>Mac、macOS、iPhone、iPad、Apple Watch 和 App Store 是 Apple Inc. 的商标；Tailscale 和 BlackHole 归其各自所有者所有；Paperboat 与上述各方均无关联。</sub>

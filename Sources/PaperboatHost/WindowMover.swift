@@ -6,7 +6,7 @@ import PaperboatKit
 /// does the moving, off the queue the input arrives on: a question to an app
 /// can take a while, and the pointer must not wait for it.
 final class WindowMover {
-    private let stage: Stage
+    private let stage: DisplayTarget
     private let queue = DispatchQueue(label: "paperboat.mover", qos: .userInteractive)
 
     // `queue` only.
@@ -18,7 +18,7 @@ final class WindowMover {
     private let lock = NSLock()
     private var waiting = 0
 
-    init(stage: Stage) {
+    init(stage: DisplayTarget) {
         self.stage = stage
         assist.band = 36
     }
@@ -81,7 +81,7 @@ final class WindowMover {
     private func act(_ step: WindowDragAssist.Step) {
         guard case .move(var origin) = step, let window else { return }
         // As when the system drags: a window's top stays below the menu bar.
-        origin.y = max(origin.y, stage.origin.y + stage.visible.minY)
+        origin.y = max(origin.y, stage.menuBarBottom)
         window.setPosition(CGPoint(x: origin.x.rounded(), y: origin.y.rounded()))
     }
 }

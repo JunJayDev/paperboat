@@ -2,12 +2,26 @@ import CoreMedia
 import PaperboatKit
 import ScreenCaptureKit
 
-/// Captures the stage display. Pictures arrive only when something on the
-/// stage changed, so an idle stage costs nothing.
+/// Captures a display: the stage, or one of this Mac's own (Entire Screen).
+/// Pictures arrive only when something on it changed, so an idle display
+/// costs nothing.
 final class Capture: NSObject, SCStreamOutput, SCStreamDelegate {
-    private let stage: Stage
+    /// What of the display is in the picture.
+    enum Content: Equatable {
+        /// The stage: everything on it but the Dock and what is left out,
+        /// and no pointer, which the client draws.
+        case stage
+        /// A display of this Mac's as it is, Dock and menu bar included,
+        /// with or without the Mac's pointer (Entire Screen).
+        case wholeDisplay(pointer: Bool)
+    }
+
+    private let stage: DisplayTarget
     private let fps: Int
+    private var content: Content
     private var stream: SCStream?
+    /// The running stream's settings, for changing one of them. Capture queue.
+    private var configuration: SCStreamConfiguration?
     private let queue = DispatchQueue(label: "paperboat.capture", qos: .userInteractive)
 
     /// Called on the capture queue with each changed picture and the host
@@ -21,27 +35,39 @@ final class Capture: NSObject, SCStreamOutput, SCStreamDelegate {
     /// bottom of every window.
     ///
     /// `leaving`: apps whose floating windows are on the stage without
-    /// belonging to any window there (see `WindowDirector.overlayApps`).
+    /// belonging to any window there (see `WindowDirector.overlayApps`), and
+    /// windows that came to it by themselves (`StageStrays`).
     static func filter(for display: SCDisplay, in content: SCShareableContent,
-                       leaving: Set<pid_t> = []) -> SCContentFilter {
-        let left = content.applications.filter { $0.bundleIdentifier == "com.apple.dock" || leaving.contains($0.processID) }
-        return SCContentFilter(display: display, excludingApplications: left, exceptingWindows: [])
+                       leaving: LeftOut = LeftOut()) -> SCContentFilter {
+        let left = content.applications.filter { $0.bundleIdentifier == "com.apple.dock" || leaving.apps.contains($0.processID) }
+        let gone = Set(left.map(\.processID))
+        // An excepted window is left out when its app is not, and shown when
+        // its app is left out.
+        let windows = content.windows.filter {
+            leaving.windows.contains($0.windowID) && !gone.contains($0.owningApplication?.processID ?? 0)
+        }
+        return SCContentFilter(display: display, excludingApplications: left, exceptingWindows: windows)
     }
 
-    /// Apps left out of the picture now. Capture queue.
-    private var leaving: Set<pid_t> = []
+    struct LeftOut: Equatable {
+        var apps: Set<pid_t> = []
+        var windows: Set<CGWindowID> = []
+    }
 
-    /// Leaves these apps out of the picture from now on. Any queue.
-    func leaveOut(_ pids: Set<pid_t>) {
+    /// What is left out of the picture now. Capture queue.
+    private var leaving = LeftOut()
+
+    /// Leaves these out of the picture from now on. Any queue.
+    func leaveOut(_ what: LeftOut) {
         queue.async {
-            guard pids != self.leaving else { return }
-            self.leaving = pids
-            guard let stream = self.stream else { return }
+            guard what != self.leaving else { return }
+            self.leaving = what
+            guard self.content == .stage, let stream = self.stream else { return }
             SCShareableContent.getExcludingDesktopWindows(false, onScreenWindowsOnly: false) { content, _ in
                 self.queue.async {
-                    guard pids == self.leaving, self.stream === stream, let content,
+                    guard what == self.leaving, self.stream === stream, let content,
                           let display = content.displays.first(where: { $0.displayID == self.stage.displayID }) else { return }
-                    stream.updateContentFilter(Self.filter(for: display, in: content, leaving: pids)) { error in
+                    stream.updateContentFilter(Self.filter(for: display, in: content, leaving: what)) { error in
                         if let error { Log.error("capture: could not change what is left out: \(error)") }
                     }
                 }
@@ -49,9 +75,24 @@ final class Capture: NSObject, SCStreamOutput, SCStreamDelegate {
         }
     }
 
-    init(stage: Stage, fps: Int) {
+    init(stage: DisplayTarget, fps: Int, content: Content = .stage) {
         self.stage = stage
         self.fps = fps
+        self.content = content
+    }
+
+    /// Entire Screen: the Mac's pointer in the picture from now on, or no
+    /// longer. Any queue.
+    func showPointer(_ shows: Bool) {
+        queue.async {
+            guard case .wholeDisplay(let pointer) = self.content, pointer != shows else { return }
+            self.content = .wholeDisplay(pointer: shows)
+            guard let stream = self.stream, let configuration = self.configuration else { return }
+            configuration.showsCursor = shows
+            stream.updateConfiguration(configuration) { error in
+                if let error { Log.error("capture: could not change whether the pointer shows: \(error)") }
+            }
+        }
     }
 
     func start(completion: @escaping (Error?) -> Void) {
@@ -80,8 +121,11 @@ final class Capture: NSObject, SCStreamOutput, SCStreamDelegate {
                 }
                 return
             }
-            let filter = Self.filter(for: display, in: content, leaving: self.leaving)
-            Log.info("capture: stage listed at \(display.frame), filter rect \(filter.contentRect), scale \(filter.pointPixelScale)")
+            // A display of this Mac's is shown as it is: nothing is left out.
+            let whole = self.content != .stage
+            let filter = whole ? SCContentFilter(display: display, excludingWindows: [])
+                : Self.filter(for: display, in: content, leaving: self.leaving)
+            Log.info("capture: \(whole ? "display \(display.displayID)" : "stage") listed at \(display.frame), filter rect \(filter.contentRect), scale \(filter.pointPixelScale)")
             let config = SCStreamConfiguration()
             config.width = self.stage.pixelWidth
             config.height = self.stage.pixelHeight
@@ -94,9 +138,15 @@ final class Capture: NSObject, SCStreamOutput, SCStreamDelegate {
             config.colorMatrix = CGDisplayStream.yCbCrMatrix_ITU_R_709_2
             // The client draws its own pointer; the host's must not be baked in.
             config.showsCursor = false
+            if case .wholeDisplay(let pointer) = self.content {
+                config.showsCursor = pointer
+                // The picture may be smaller than the display (`EntireScreenPicture`).
+                config.scalesToFit = true
+            }
             config.queueDepth = 4
             config.capturesAudio = false
             config.captureResolution = .best
+            self.configuration = config
 
             let stream = SCStream(filter: filter, configuration: config, delegate: self)
             do {
@@ -117,6 +167,7 @@ final class Capture: NSObject, SCStreamOutput, SCStreamDelegate {
     func stop() {
         guard let stream else { return }
         self.stream = nil
+        configuration = nil
         stream.stopCapture { _ in }
     }
 

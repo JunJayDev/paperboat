@@ -78,6 +78,8 @@ final class Session {
     private var stageApps: Set<pid_t> = []
     private let cursor = CursorTracker()
     private let previews = WindowPreviews()
+    /// Small pictures of this Mac's display, for the Apple Watch.
+    private let pictures = ScreenPictures()
     private let tunnel: Bool
     // Session queue. Bulk artwork must not sit ahead of the first picture
     // on the ordered socket. Keep only the newest request for each item.
@@ -104,6 +106,8 @@ final class Session {
     private var stageWaiters: [(Active?) -> Void] = []
     private var creatingStage = false
     private var pullsInFlight = 0
+    /// The windows of those pulls until the stage is there. Main queue.
+    private var pulling: Set<CGWindowID> = []
     /// Nil while the stage has windows; otherwise since when it has had none.
     private var emptySince: Double?
     private var idleTimer: Timer?
@@ -129,6 +133,18 @@ final class Session {
     /// of them (`copiedFiles`). Main queue.
     private var copied: (id: UInt32, urls: [URL])?
 
+    // MARK: Entire Screen (entire-screen)
+    /// Shows one of this Mac's own displays to the client (EntireScreen.swift).
+    /// A connection carries one picture at a time: asking for the entire
+    /// screen sends the stage's windows home first, and a pull ends it.
+    private let entireScreen: EntireScreenHost
+    /// Main queue. The client looks at one of this Mac's displays.
+    var showsEntireScreen: Bool { entireScreen.running }
+    /// Session queue. Where input goes: the stage's windows, or the display
+    /// the client looks at.
+    private var injector: Injector? { active?.injector ?? entireScreen.injector }
+    private var video: VideoPipeline? { active?.video ?? entireScreen.video }
+
     /// All called on the main queue.
     var onHello: ((Hello) -> Void)?
     var onEnded: (() -> Void)?
@@ -143,6 +159,9 @@ final class Session {
         self.connection = PaperboatConnection(connection, queue: queue)
         tunnel = TailscaleAddress.contains(connection.endpoint) || SlowLink.commandLineRate != nil
         self.microphone = microphone
+        entireScreen = EntireScreenHost(connection: self.connection, queue: queue)
+        entireScreen.label = { [weak self] in self?.peerLabel ?? "" }
+        entireScreen.onRunning = { [weak self] running in self?.entireScreenRunning(running) }
     }
 
     private func drainArtwork() {
@@ -228,6 +247,7 @@ final class Session {
         desktopTimer?.invalidate()
         if let desktopObserver { NotificationCenter.default.removeObserver(desktopObserver) }
         desktopObserver = nil
+        entireScreen.stop()
         closeStage(completion: completion)
         onEnded?()
     }
@@ -247,7 +267,8 @@ final class Session {
         let visible = CGSize(width: screen.visibleWidth.rounded(), height: screen.visibleHeight.rounded())
         // The stage refreshes as often as the client's screen can show.
         let refresh = min(max(screen.refreshRate.rounded(), 60), 120)
-        let windowsBefore = ServerWindow.onScreen()
+        // Any of them may come back to the stage by itself (StageStrays).
+        let windowsBefore = ServerWindow.all()
         Stage.create(visibleSize: visible, scale: screen.scale, refreshRate: refresh) { [weak self] stage in
             guard let self else { return stage?.destroy() ?? () }
             self.creatingStage = false
@@ -265,6 +286,7 @@ final class Session {
 
             let director = WindowDirector(stage: stage, windowsBefore: windowsBefore)
             director.acted(at: self.lastInput)
+            director.expect(self.pulling)
             let video = VideoPipeline(stage: stage, director: director, connection: self.connection,
                                       fps: Int(stage.refreshRate), bitrate: 40_000_000)
             let shapes = WindowShapes(scale: stage.scale, displayID: stage.displayID)
@@ -295,8 +317,10 @@ final class Session {
             dock.start()
             let pointer = PointerGuard(stage: stage)
             pointer.start()
+            let injector = Injector(stage: stage, pointer: pointer)
+            injector.makeWay = { [weak director] point in director?.makeWay(at: point) ?? true }
             let created = Active(stage: stage, director: director, video: video,
-                                 injector: Injector(stage: stage, pointer: pointer), shapes: shapes, audio: audio, dock: dock,
+                                 injector: injector, shapes: shapes, audio: audio, dock: dock,
                                  pointer: pointer)
             self.queue.sync {
                 self.active = created
@@ -310,17 +334,7 @@ final class Session {
                 width: stage.size.width, height: stage.size.height,
                 visible: StageRect(stage.visible), scale: stage.scale)))
 
-            self.cursor.onNewShape = { [weak self] shape in self?.connection.send(HostMessage.cursor(shape)) }
-            self.cursor.onKnownShape = { [weak self] id in self?.connection.send(HostMessage.cursorID(id)) }
-            // The pointer's shape is where the pointer is: with the device
-            // that moved it last.
-            self.cursor.watches = { [weak self] in self.map { HostShared.host.atPointer($0) } ?? false }
-            self.cursor.reset()
-            self.cursor.start()
-            self.clipboardSeen = Clipboard.changeCount
-            self.clipboardTimer = Timer.scheduledTimer(withTimeInterval: 0.2, repeats: true) { [weak self] _ in
-                self?.checkClipboard()
-            }
+            self.watchPointerAndClipboard()
             self.idleTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
                 self?.closeStageIfIdle()
             }
@@ -333,6 +347,30 @@ final class Session {
             }
             waiters.forEach { $0(created) }
         }
+    }
+
+    /// Main queue. While the client has a picture of this Mac (a stage, or
+    /// one of its displays): the pointer's shape goes to it, and what its
+    /// user copies here.
+    private func watchPointerAndClipboard() {
+        stopWatchingPointerAndClipboard()
+        cursor.onNewShape = { [weak self] shape in self?.connection.send(HostMessage.cursor(shape)) }
+        cursor.onKnownShape = { [weak self] id in self?.connection.send(HostMessage.cursorID(id)) }
+        // The pointer's shape is where the pointer is: with the device
+        // that moved it last.
+        cursor.watches = { [weak self] in self.map { HostShared.host.atPointer($0) } ?? false }
+        cursor.reset()
+        cursor.start()
+        clipboardSeen = Clipboard.changeCount
+        clipboardTimer = Timer.scheduledTimer(withTimeInterval: 0.2, repeats: true) { [weak self] _ in
+            self?.checkClipboard()
+        }
+    }
+
+    private func stopWatchingPointerAndClipboard() {
+        cursor.stop()
+        clipboardTimer?.invalidate()
+        clipboardTimer = nil
     }
 
     private func closeStageIfIdle() {
@@ -355,9 +393,8 @@ final class Session {
     /// Main queue. Leaves the host as it was before the first pull: windows
     /// home, pointer, front app and input source restored, stage gone.
     private func closeStage(completion: (() -> Void)? = nil) {
-        cursor.stop()
-        clipboardTimer?.invalidate()
-        clipboardTimer = nil
+        // The entire screen, if the client looks at it, keeps them going.
+        if !entireScreen.running { stopWatchingPointerAndClipboard() }
         idleTimer?.invalidate()
         idleTimer = nil
         emptySince = nil
@@ -420,32 +457,34 @@ final class Session {
             // A click brings forward the window it lands on.
             if event.kind == .down { needsFocus = false }
             if event.kind != .move { lastInput = uptime() }
-            active?.injector.mouse(event)
+            injector?.mouse(event)
         case .raw(let event):
             // Scrolls and gestures, as the system serialized them.
             guard admit(.action, "gesture") else { return }
-            active?.injector.raw(event)
+            injector?.raw(event)
         case .key(let event):
             guard admit(event.down ? .keyDown(event.keyCode) : .keyUp(event.keyCode), "key") else { return }
             if event.down { focusIfNeeded() }
             lastInput = uptime()
-            active?.injector.key(event)
+            // Screen remote (screen): with no stage, the presentation remote's slide keys.
+            guard let injector else { return ScreenRemote.shared.slideKey(event, from: self) }
+            injector.key(event)
         case .scroll(let event):
             guard admit(.action, "scroll") else { return }
-            active?.injector.scroll(event)
+            injector?.scroll(event)
         case .magnify(let event):
             guard admit(.action, "magnify") else { return }
-            active?.injector.magnify(event)
+            injector?.magnify(event)
         case .tap(let event):
             guard admit(.action, "tap") else { return }
             needsFocus = false
             lastInput = uptime()
-            active?.injector.tap(event)
+            injector?.tap(event)
         case .text(let text):
             guard admit(.action, "text") else { return }
             focusIfNeeded()
             lastInput = uptime()
-            active?.injector.text(text)
+            injector?.text(text)
         case .clipboard(let content):
             // Here, not on the main queue: a paste keystroke may be the very
             // next message and must find the pasteboard already filled.
@@ -513,7 +552,15 @@ final class Session {
             needsFocus = false
             windowQueue.async { director.focus(id) }
         case .requestMenus:
-            guard let director = active?.director else { return }
+            guard let director = active?.director else {
+                // Entire Screen (entire-screen): the menus of the app in front on this Mac.
+                guard entireScreen.injector != nil else { return }
+                return windowQueue.async {
+                    guard let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier,
+                          let bar = MenuReader.read(pid: pid) else { return }
+                    self.connection.send(HostMessage.menus(bar))
+                }
+            }
             windowQueue.async {
                 guard let pid = director.frontStagePID(), let bar = MenuReader.read(pid: pid) else { return }
                 self.connection.send(HostMessage.menus(bar))
@@ -527,12 +574,13 @@ final class Session {
                 }
             }
         case .requestKeyframe:
-            active?.video.requestKeyframe()
+            video?.requestKeyframe()
         case .videoDelay(let seconds):
-            active?.video.clientDelay(seconds)
+            video?.clientDelay(seconds)
         case .videoLimits(let limits):
             videoLimits = limits
             active?.video.limit(limits)
+            entireScreen.limit(limits)
         case .audio(let enabled):
             Log.info("session: sound \(enabled ? "on" : "off")")
             soundWanted = enabled
@@ -603,6 +651,37 @@ final class Session {
                 guard !self.ended else { return }
                 self.onCrossing?(crossing)
             }
+
+        // MARK: Sound remote (sound)
+        case .soundWatch, .soundVolume, .soundMute, .soundOutput, .soundKey, .soundListen:
+            SoundRemote.shared.handle(message, from: self)
+        case .nowPlaying:
+            NowPlayingReader.read { [weak self] in self?.connection.send(HostMessage.nowPlaying($0)) }
+
+        // MARK: Screen remote (screen)
+        case .screenStatus, .screenBrightness, .screenBrightnessStep, .screenAction, .screenKeepAwake, .screenshot:
+            ScreenRemote.shared.handle(message, over: connection)
+        case .screenPicture(let request):
+            pictures.take(request) { [weak self] in self?.connection.send(HostMessage.screenPicture($0)) }
+
+        // MARK: Mac tools (tools)
+        case .tools(let request):
+            MacToolsHost.handle(request) { [weak self] reply in self?.connection.send(HostMessage.tools(reply)) }
+
+        // MARK: Folders (folders)
+        case .folders(let request):
+            // Only for a client that asked in its hello (FolderService.swift).
+            guard let server = FolderService.server(for: self) else { return }
+            guard case .upload(let drop) = request else { return server.handle(request) }
+            // Into a folder of this Mac, through the same intake as files sent to Downloads.
+            guard let checked = server.checkUpload(drop) else {
+                return connection.send(HostMessage.filesDropped(FileDropResult(id: drop.id, saved: false, taken: false)))
+            }
+            files.begin(checked)
+
+        // MARK: Entire Screen (entire-screen)
+        case .entireScreen(let request):
+            DispatchQueue.main.async { self.showEntireScreen(request) }
         }
     }
 
@@ -615,7 +694,8 @@ final class Session {
                 Log.info("files: \(drop.id): saved in Downloads, as sent")
                 return self.connection.send(HostMessage.filesDropped(FileDropResult(id: drop.id, saved: true, taken: false)))
             }
-            guard !self.ended, let stage = self.active?.stage else {
+            // On a window of the stage, or of the display the client looks at.
+            guard !self.ended, let stage: DisplayTarget = self.active?.stage ?? self.entireScreen.display else {
                 return self.connection.send(HostMessage.filesDropped(FileDropResult(id: drop.id, saved: true, taken: false)))
             }
             let point = stage.global(CGPoint(x: drop.x, y: drop.y))
@@ -639,15 +719,22 @@ final class Session {
     /// Session queue. Sound comes while there is a stage and the client wants
     /// it, from the apps that have windows on the stage.
     private func updateSound() {
-        active?.audio.setApps(pids: soundWanted ? stageApps : [])
+        // While the device listens without a window, that capture carries
+        // the stage's sound too (SoundListener).
+        active?.audio.setApps(pids: SoundRemote.shared.stageSound(soundWanted ? stageApps : [], of: self))
     }
 
     /// Main queue.
     private func pull(_ id: UInt32, focus: Bool, screen: ScreenInfo, frame: CGRect?) {
         guard !ended else { return }
         pullsInFlight += 1
+        // Entire Screen (entire-screen): one picture at a time; a window fetched ends it.
+        entireScreen.stop()
+        pulling.insert(id)
+        queue.sync { active?.director.expect([id]) }
         let home = handOverHomes.removeValue(forKey: id)
         withStage(for: screen) { active in
+            self.pulling.remove(id)
             guard let active else {
                 self.pullsInFlight -= 1
                 self.connection.send(HostMessage.pulled(windowID: id, ok: false, message: self.text("对方 Mac 没能准备好。", "The other Mac couldn't get ready.")))
@@ -746,6 +833,46 @@ final class Session {
         }
     }
 
+    // MARK: Entire Screen (entire-screen)
+
+    /// Main queue. The client asks to look at one of this Mac's own
+    /// displays (or another one, or with the pointer drawn or not), or
+    /// (nil) stops. Its fetched windows go home first, each to where it
+    /// was, and the stage goes: they are on the display it looks at then.
+    private func showEntireScreen(_ request: EntireScreenRequest?) {
+        guard !ended else { return }
+        guard let request else { return entireScreen.stop() }
+        // A stage on its way up is let finish, then taken down.
+        guard !creatingStage else {
+            return stageWaiters.append { [weak self] _ in self?.showEntireScreen(request) }
+        }
+        guard hasStage else { return entireScreen.show(request) }
+        Log.info("session: \(clientName ?? "the client") asks for the entire screen; its windows go home first")
+        closeStage { [weak self] in
+            guard let self, !self.ended else { return }
+            self.connection.send(HostMessage.stageClosed)
+            // A window fetched meanwhile has the connection's picture again.
+            guard !self.hasStage, !self.creatingStage else { return }
+            self.entireScreen.show(request)
+        }
+    }
+
+    /// Main queue. The pictures of a display began or ended.
+    private func entireScreenRunning(_ running: Bool) {
+        guard !ended || !running else { return }
+        if running {
+            watchPointerAndClipboard()
+        } else {
+            if !hasStage { stopWatchingPointerAndClipboard() }
+            // Whatever it held down was let go: it keeps no one out.
+            HostShared.host.letGo(self)
+            // With nothing of this Mac shown any more, the input source of
+            // before the first device goes back; not when a window is on
+            // its way to a stage instead.
+            if pullsInFlight == 0 { HostShared.host.stageClosed() }
+        }
+    }
+
     /// A notice for the client, in its language.
     private func text(_ zh: String, _ en: String) -> String { clientChinese ? zh : en }
 
@@ -762,7 +889,10 @@ final class Session {
         takesHandOver = hello.handOver == true
         clientDisplays = hello.displays ?? []
         let limits = hello.video ?? VideoLimits()
-        queue.async { self.videoLimits = limits }
+        queue.async {
+            self.videoLimits = limits
+            self.entireScreen.limit(limits)
+        }
         if let language = hello.language { clientChinese = language == "zh" }
         onChange?()
         // An older client is served as before: nothing it sends or expects
@@ -778,13 +908,38 @@ final class Session {
             DispatchQueue.main.async { NotificationCenter.default.post(name: Session.turnedAwayForPermissions, object: nil) }
             return close(reason: "missing permission", afterSending: true)
         }
-        connection.send(HostMessage.welcome(Welcome(
+        var welcome = Welcome(
             version: Paperboat.protocolVersion,
             hostName: Host.current().localizedName ?? "Mac",
             screenRecording: Permissions.screenRecording,
             accessibility: Permissions.accessibility,
             tailscaleAddress: RemoteAccess.tailscaleAddress, appIcons: true, desktop: true, handOver: true, apps: true,
-            videoLimits: true, files: true, multiDevice: true, sendsFiles: true)))
+            videoLimits: true, files: true, multiDevice: true, sendsFiles: true)
+        // MARK: Sound remote (sound)
+        welcome.soundRemote = true
+        welcome.nowPlaying = true
+        if hello.soundRemote == true {
+            SoundRemote.shared.attach(self, connection: connection) { [weak self] in
+                self?.queue.async { self?.updateSound() }
+            }
+        }
+
+        // MARK: Screen remote (screen)
+        welcome.screenRemote = true
+        welcome.screenPictures = true
+        if hello.screenRemote == true { ScreenRemote.shared.join(self) }
+
+        // MARK: Mac tools (tools)
+        if hello.tools == true { MacToolsHost.welcome(&welcome) }
+
+        // MARK: Folders (folders)
+        welcome.folders = true
+        if hello.folders == true { FolderService.open(for: self, connection: connection) }
+
+        // MARK: Entire Screen (entire-screen)
+        welcome.entireScreen = true
+
+        connection.send(HostMessage.welcome(welcome))
         HostShared.host.register(self)
         // Who has the microphone may have changed: the one that came last
         // has it while nobody types.
