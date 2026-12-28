@@ -37,6 +37,19 @@ final class RateControlTests: XCTestCase {
         }
     }
 
+    /// Through built-in Tailscale a device comes from this Mac's loopback, as
+    /// one on a cable does: told apart by the port, for as long as it is open.
+    func testTunnelRateHintKnowsBuiltInTailscale() {
+        let here = NWEndpoint.hostPort(host: "127.0.0.1", port: 50123)
+        XCTAssertFalse(TailscaleAddress.contains(here))
+        TailscaleAddress.opened(loopbackPort: 50123)
+        XCTAssertTrue(TailscaleAddress.contains(here))
+        XCTAssertFalse(TailscaleAddress.contains(.hostPort(host: "127.0.0.1", port: 50124)))
+        XCTAssertFalse(TailscaleAddress.contains(.hostPort(host: "192.0.2.2", port: 50123)))
+        TailscaleAddress.closed(loopbackPort: 50123)
+        XCTAssertFalse(TailscaleAddress.contains(here))
+    }
+
     func testAFastLinkStaysAtTheCeiling() {
         var rate = RateControl(ceiling: 40_000_000, floor: 1_500_000, now: 0)
         for second in 1...30 {

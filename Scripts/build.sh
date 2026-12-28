@@ -18,6 +18,11 @@
 # both Macs (PaperboatSecurity.developmentKey). A release has no such code and
 # only ever connects through pairing.
 #
+# Built-in Tailscale is in Paperboat Host once its framework has been built
+# (Packages/PaperboatTailnet/Scripts/build-frameworks.sh, which needs Go);
+# without it everything else is the same and Paperboat Host does not offer it.
+# PAPERBOAT_TAILNET=0 leaves it out, =1 insists on it (Scripts/package.sh does).
+#
 # Signing uses a real identity when there is one: macOS ties the Screen
 # Recording and Accessibility grants to the signature, and an ad-hoc signature
 # changes with every build, which throws the grants away each time. The first
@@ -46,6 +51,17 @@ fi
 
 DEV=(-Xswiftc -DPAPERBOAT_DEV_SECRET)
 [ "${PAPERBOAT_UPDATES:-0}" = 1 ] && DEV=()
+
+TAILSCALE=Packages/PaperboatTailnet/build/TailscaleKit.xcframework/macos-arm64/TailscaleKit.framework
+if [ -z "${PAPERBOAT_TAILNET:-}" ]; then
+    PAPERBOAT_TAILNET=0
+    [ -d "$TAILSCALE" ] && PAPERBOAT_TAILNET=1
+fi
+if [ "$PAPERBOAT_TAILNET" = 1 ] && [ ! -d "$TAILSCALE" ]; then
+    echo "built-in Tailscale needs its framework: run Packages/PaperboatTailnet/Scripts/build-frameworks.sh first, or set PAPERBOAT_TAILNET=0" >&2
+    exit 1
+fi
+export PAPERBOAT_TAILNET
 
 # Keep the compiler's full output in build/build.log; print only the errors.
 mkdir -p build
@@ -132,6 +148,15 @@ cp THIRD-PARTY-NOTICES.md "$APP/Contents/Resources/THIRD-PARTY-NOTICES.md"
 # Accessibility permissions a Mac gave it stay; macOS starts it as Paperboat's
 # login item (SMAppService.loginItem) once sharing is on.
 bundle "$HELPER" PaperboatHost Support/Host-Info.plist "$PAPERBOAT_HOST_ID" "$PAPERBOAT_FORMER_HOST_ID" -
+rm -rf "$HELPER/Contents/Frameworks" "$HELPER/Contents/Resources/Tailscale-Notices.txt"
+if [ "$PAPERBOAT_TAILNET" = 1 ]; then
+    install_name_tool -add_rpath @executable_path/../Frameworks "$HELPER/Contents/MacOS/PaperboatHost" 2>/dev/null || true
+    mkdir -p "$HELPER/Contents/Frameworks"
+    # What only a compiler needs stays behind.
+    rsync -a --exclude Headers --exclude Modules "$TAILSCALE" "$HELPER/Contents/Frameworks/"
+    cp Support/Tailscale-Notices.txt "$HELPER/Contents/Resources/Tailscale-Notices.txt"
+    sign "$HELPER/Contents/Frameworks/TailscaleKit.framework"
+fi
 sign "$HELPER"
 mkdir -p "$APP/Contents/Helpers"
 cp "$BIN/PaperboatDockTile" "$APP/Contents/Helpers/PaperboatDockTile"
@@ -149,4 +174,4 @@ sign "$APP"
 
 bundle "build/Paperboat Probe.app" PaperboatProbe Support/Probe-Info.plist "$PAPERBOAT_PROBE_ID" - -
 sign "build/Paperboat Probe.app"
-echo "built $PAPERBOAT_VERSION ($PAPERBOAT_BUILD): build/Paperboat.app (with Paperboat Host inside), build/Paperboat Probe.app"
+echo "built $PAPERBOAT_VERSION ($PAPERBOAT_BUILD): build/Paperboat.app (with Paperboat Host inside$([ "$PAPERBOAT_TAILNET" = 1 ] && echo ", and built-in Tailscale in it")), build/Paperboat Probe.app"

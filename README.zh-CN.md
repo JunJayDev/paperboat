@@ -126,7 +126,7 @@ Paperboat Host 需要在「系统设置」中获取两项权限：「屏幕与�
 <summary><b>两台 Mac 位于不同网络时如何使用？</b></summary>
 <br>
 
-Paperboat 借助 <a href="https://tailscale.com">Tailscale</a> 实现跨网络连接。在两台 Mac 上安装 Tailscale 并登录同一账号后，Tailscale 网络中运行 Paperboat Host 的 Mac 会显示在单独分组中，在家配对过的 Mac 也会沿用同一配对记录自动识别。出门或回家均无需切换，Paperboat 会自动使用能够连通的地址。另一台 Mac 需保持唤醒状态；若两台 Mac 无法直接连通，Tailscale 会通过中继转发流量，此时画面会变柔和，延迟也会有所增加。
+Paperboat 借助 <a href="https://tailscale.com">Tailscale</a> 实现跨网络连接。在两台 Mac 上安装 Tailscale 并登录同一账号后，Tailscale 网络中运行 Paperboat Host 的 Mac 会显示在单独分组中，在家配对过的 Mac 也会沿用同一配对记录自动识别。共享窗口的 Mac 也可以不安装 Tailscale：在 Paperboat Host 的设置中打开“内置 Tailscale”并登录即可。出门或回家均无需切换，Paperboat 会自动使用能够连通的地址。另一台 Mac 需保持唤醒状态；若两台 Mac 无法直接连通，Tailscale 会通过中继转发流量，此时画面会变柔和，延迟也会有所增加。
 
 </details>
 

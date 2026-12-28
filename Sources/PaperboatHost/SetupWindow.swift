@@ -12,6 +12,9 @@ protocol SetupSystem: AnyObject {
     func ask(_ permission: HostSetup.Permission)
     func openSettings(_ permission: HostSetup.Permission)
     func setLoginItem(_ on: Bool)
+    /// Built-in Tailscale; nil where it is not offered.
+    var tailscale: BuiltInTailscale.Card? { get }
+    func perform(_ action: TailscaleCard.Action)
     /// Opens a link: Paperboat's download, for the other Mac, or its FAQ.
     func openLink(_ url: URL)
     /// Quits, and opens the app again once it is gone.
@@ -56,6 +59,7 @@ final class SetupWindow: NSObject, NSWindowDelegate {
             self.system.setLoginItem(on)
             self.recheck()
         }
+        model.onTailscale = { [weak self] action in self?.perform(action) }
         model.onDone = { [weak self] in
             Log.info("setup: done")
             self?.window?.close()
@@ -156,6 +160,8 @@ final class SetupWindow: NSObject, NSWindowDelegate {
             Log.info("setup: screen recording \(facts.screenRecording.rawValue), accessibility \(facts.accessibility.rawValue), login item \(facts.startsAtLogin ? "on" : "off")")
         }
         model.facts = facts
+        let tailscale = system.tailscale
+        if tailscale != model.tailscale { model.tailscale = tailscale }
         // Granted, or waiting to be reopened: nothing left to wait for.
         model.waiting = model.waiting.filter { facts.grant($0) == .missing }
         let record = HostSetup.recordWhileShown(ready: facts.ready, record: system.record)
@@ -191,6 +197,12 @@ final class SetupWindow: NSObject, NSWindowDelegate {
 
     func setLoginItem(_ on: Bool) { model.onLoginItem?(on) }
 
+    func perform(_ action: TailscaleCard.Action) {
+        Log.info("setup: tailscale \(action)")
+        system.perform(action)
+        recheck()
+    }
+
     func close() { window?.close() }
 
     /// For tests: what the Done button, the download link and the "?" do.
@@ -221,6 +233,7 @@ final class SetupWindow: NSObject, NSWindowDelegate {
             "loginItem": facts.startsAtLogin,
             "record": system.record.rawValue,
             "help": model.showingHelp,
+            "tailscale": model.tailscale.map { "\($0.status)" } ?? "",
             "rows": HostSetup.rows(facts).map { row -> [String: Any] in
                 ["permission": row.permission.rawValue, "grant": row.grant.rawValue, "asked": row.asked,
                  "action": row.action.map { "\($0)" } ?? "", "offersRelaunch": row.offersRelaunch, "next": row.isNext,
@@ -256,10 +269,12 @@ final class SetupModel: ObservableObject {
     /// their row waits for the system before it offers System Settings.
     @Published var waiting: Set<HostSetup.Permission> = []
     @Published var showingHelp = false
+    @Published var tailscale: BuiltInTailscale.Card?
     let computerName: String
     let localHostName: String?
     var onAction: ((HostSetup.Action) -> Void)?
     var onLoginItem: ((Bool) -> Void)?
+    var onTailscale: ((TailscaleCard.Action) -> Void)?
     var onDone: (() -> Void)?
     var onOpenLink: ((URL) -> Void)?
 
@@ -322,6 +337,7 @@ struct SetupView: View {
         .windowGround()
         .animation(reduceMotion ? nil : .smooth(duration: 0.3), value: model.facts)
         .animation(reduceMotion ? nil : .smooth(duration: 0.3), value: model.waiting)
+        .animation(reduceMotion ? nil : .smooth(duration: 0.3), value: model.tailscale)
     }
 
     private var header: some View {
@@ -371,6 +387,9 @@ struct SetupView: View {
             }
             .padding(18)
             .cardSurface(highlighted: true)
+            if let card = model.tailscale {
+                TailscaleCard(card: card) { model.onTailscale?($0) }
+            }
             Button {
                 model.onOpenLink?(PaperboatLinks.download)
             } label: {
@@ -554,6 +573,68 @@ private struct PermissionCard: View {
     }
 }
 
+/// Built-in Tailscale, for a Mac without the Tailscale app: its switch, one
+/// sentence, and the button for what is left to do.
+struct TailscaleCard: View {
+    enum Action: Equatable { case turn(on: Bool), signIn, signOut }
+
+    let card: BuiltInTailscale.Card
+    let action: (Action) -> Void
+
+    var body: some View {
+        HStack(spacing: 14) {
+            SymbolTile("network", tint: card.status == .failed ? MacLook.warning : MacLook.accent, side: 44)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(L("内置 Tailscale", "Built-in Tailscale"))
+                    .font(.system(size: 14, weight: .semibold))
+                Text(detail)
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                if case .running(let address, _) = card.status {
+                    Text(address)
+                        .font(.system(size: 12, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .textSelection(.enabled)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            button
+                .fixedSize()
+            Toggle(L("内置 Tailscale", "Built-in Tailscale"), isOn: Binding(get: { card.isOn }, set: { action(.turn(on: $0)) }))
+                .labelsHidden()
+                .toggleStyle(.switch)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 14)
+        .cardSurface(highlighted: false)
+    }
+
+    @ViewBuilder private var button: some View {
+        switch card.status {
+        case .off, .needsApproval, .app: EmptyView()
+        case .connecting: ProgressView().controlSize(.small)
+        case .needsSignIn: Button(L("登录", "Sign In")) { action(.signIn) }.buttonStyle(.prominent)
+        case .failed: Button(L("重试", "Try Again")) { action(.signIn) }.buttonStyle(.secondary)
+        case .running: Button(L("退出登录", "Sign Out")) { action(.signOut) }.buttonStyle(.secondary)
+        }
+    }
+
+    private var detail: String {
+        switch card.status {
+        case .off: L("开启后，这台 Mac 无需安装 Tailscale App，也能从其他网络连接。", "Reach this Mac from other networks without installing the Tailscale app.")
+        case .connecting: L("正在连接…", "Connecting…")
+        case .needsSignIn: L("请在浏览器中登录 Tailscale。", "Sign in to Tailscale in your browser.")
+        case .needsApproval: L("请 Tailscale 网络的管理员批准这台 Mac。", "Ask an admin of your Tailscale network to approve this Mac.")
+        case .failed: L("无法连接 Tailscale。", "Couldn’t connect to Tailscale.")
+        case .app: L("这台 Mac 正在使用 Tailscale App。", "This Mac is using the Tailscale app.")
+        case .running(_, let account?): L("要从其他网络连接，请在另一台设备上使用 \(account) 登录 Tailscale。", "To connect from another network, sign in to Tailscale as \(account) on the other device.")
+        case .running: L("要从其他网络连接，请在另一台设备上使用同一账号登录 Tailscale。", "To connect from another network, sign in to the same Tailscale account on the other device.")
+        }
+    }
+}
+
 // MARK: - The real system
 
 final class RealSetup: SetupSystem {
@@ -580,6 +661,16 @@ final class RealSetup: SetupSystem {
     }
 
     func setLoginItem(_ on: Bool) { LoginItem.set(on) }
+
+    var tailscale: BuiltInTailscale.Card? { BuiltInTailscale.shared.card }
+
+    func perform(_ action: TailscaleCard.Action) {
+        switch action {
+        case .turn(let on): BuiltInTailscale.shared.setEnabled(on)
+        case .signIn: BuiltInTailscale.shared.signIn()
+        case .signOut: BuiltInTailscale.shared.signOut()
+        }
+    }
 
     func openLink(_ url: URL) { NSWorkspace.shared.open(url) }
 
@@ -637,7 +728,10 @@ final class RealSetup: SetupSystem {
 ///
 ///     {"screenRecording": "missing" | "restart" | "granted",
 ///      "accessibility": "missing" | "granted", "loginItem": false,
-///      "computerName": "…", "localHostName": "….local"}
+///      "computerName": "…", "localHostName": "….local",
+///      "tailscale": "off" | "connecting" | "signIn" | "approval" | "failed" |
+///                   "app" | "running",      (left out: the card is not offered)
+///      "tailscaleAddress": "….ts.net", "tailscaleAccount": "…"}
 ///
 /// What the window keeps between launches is in `<dir>/store.json`
 /// (`record`, `asked`, `reopening`, `earlierHost`), written by the app and
@@ -700,6 +794,26 @@ final class MadeUpSetup: SetupSystem {
     func setLoginItem(_ on: Bool) {
         loginItem = on
         Log.info("setup-test: would turn the login item \(on ? "on" : "off")")
+    }
+
+    var tailscale: BuiltInTailscale.Card? {
+        let facts = self.facts
+        switch facts["tailscale"] as? String {
+        case "off": return .init(status: .off)
+        case "connecting": return .init(status: .connecting)
+        case "signIn": return .init(status: .needsSignIn)
+        case "approval": return .init(status: .needsApproval)
+        case "failed": return .init(status: .failed)
+        case "app": return .init(status: .app)
+        case "running":
+            return .init(status: .running(address: facts["tailscaleAddress"] as? String ?? "paperboat-mac-mini.tail1234.ts.net",
+                                          account: facts["tailscaleAccount"] as? String))
+        default: return nil
+        }
+    }
+
+    func perform(_ action: TailscaleCard.Action) {
+        Log.info("setup-test: would do \(action) with built-in Tailscale")
     }
 
     func openLink(_ url: URL) {

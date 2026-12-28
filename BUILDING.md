@@ -35,6 +35,18 @@ another. With no identity it signs ad-hoc. That works, but macOS ties Paperboat
 Host's permissions to the signature, and an ad-hoc signature changes with
 every build: after each ad-hoc build you have to allow Paperboat Host again.
 
+Paperboat Host can join a Tailscale network without the Tailscale app (**Built-in
+Tailscale** in its settings). That part is built from
+[libtailscale](https://github.com/tailscale/libtailscale) and needs Go; build it
+once, and `Scripts/build.sh` includes it from then on:
+
+```sh
+Packages/PaperboatTailnet/Scripts/build-frameworks.sh    # downloads about 1 GB
+```
+
+Without it everything else is the same, and Paperboat Host does not show the
+switch.
+
 ## Install
 
 ```sh
@@ -76,6 +88,8 @@ an update.
 | `Sources/Paperboat` | Paperboat, the app on the Mac you sit at: the list of Macs and windows, the mirrored windows, the bar outside a window, Dock icons, and the switch that starts Paperboat Host. |
 | `Sources/PaperboatKit` | What both ends share: the wire format, pairing, discovery, video encoding, sound, the clipboard, the stage-to-screen mapping, the shared look of the windows. |
 | `Sources/PaperboatClientKit` | What every client shares: the connection to a host, the list of hosts, video decoding, the microphone, the Tailscale link. |
+| `Sources/PaperboatTailnetHost` | Built-in Tailscale in Paperboat Host: this Mac's two ports on the user's Tailscale network. |
+| `Packages/PaperboatTailnet` | The Tailscale node itself, around libtailscale; the iPhone and iPad app uses it too. |
 | `Sources/PaperboatPrivate` | Declarations of the few private macOS interfaces Paperboat Host uses (see below). |
 | `Sources/PaperboatDockTile` | One Dock icon for one remote app; Paperboat starts it and carries it inside its bundle. |
 | `Sources/PaperboatMock` | A stand-in for a host with made-up windows, for work on a client without a second Mac. |

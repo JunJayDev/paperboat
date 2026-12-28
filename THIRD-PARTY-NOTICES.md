@@ -33,6 +33,16 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
+## Tailscale (built-in Tailscale)
+
+- Project: https://github.com/tailscale/libtailscale (TailscaleKit), with
+  tailscale.com and its Go modules
+- Version: commit `6e39932dde8ba75d13a79281cb0792d78e74e79f`; tailscale.com v1.106.3
+- Embedded as `TailscaleKit.framework` in Paperboat Host
+- License: BSD-3-Clause; the modules under BSD, MIT, Apache-2.0 and ISC. Every
+  license text is in `Support/Tailscale-Notices.txt`, which Paperboat Host
+  carries as `Contents/Resources/Tailscale-Notices.txt`
+
 ## Sparkle (updates)
 
 - Project: https://github.com/sparkle-project/Sparkle

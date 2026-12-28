@@ -33,7 +33,7 @@ Paperboat Host 会以所在 Mac 的名称在本地网络中广播自己，以便
 - **本地网络，所有应用：** 用于发现你的其他设备并与之连接。
 - **麦克风，Paperboat：** 让另一台 Mac 上的应用可以使用这台 Mac 的麦克风。Paperboat 仅在那些应用录音时才会开启麦克风，声音也只会传到你的另一台 Mac。你可以在 Paperboat 菜单中关闭此功能。
 
-如果你安装了 Tailscale，Paperboat 可以通过它连接位于其他网络的 Mac。Tailscale 是一项独立服务，有自己的隐私政策。经由它传输时，Paperboat 的连接仍保持 TLS 加密。
+如果你安装了 Tailscale，或在 Paperboat Host 中打开了内置 Tailscale，Paperboat 可以通过它连接位于其他网络的 Mac。Tailscale 是一项独立服务，有自己的隐私政策。经由它传输时，Paperboat 的连接仍保持 TLS 加密。
 
 ## 变更与疑问
 

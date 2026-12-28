@@ -76,4 +76,17 @@ final class TailscaleTests: XCTestCase {
         XCTAssertNil(status("{}"))
         XCTAssertNil(status(""))
     }
+
+    /// Offered to a Mac without the Tailscale app, and left to the app where
+    /// there is one that is connected.
+    func testBuiltInTailscale() {
+        let states = [TailscaleStatus.State.notInstalled, .stopped, .needsLogin, .running].map { TailscaleStatus(state: $0) }
+        XCTAssertEqual(states.map { BuiltInTailscaleRule.isOffered($0, enabled: false) }, [true, false, false, false])
+        XCTAssertEqual(states.map { BuiltInTailscaleRule.isOffered($0, enabled: true) }, [true, true, true, true])
+        XCTAssertEqual(states.map { BuiltInTailscaleRule.runs($0, enabled: true) }, [true, true, true, false])
+        XCTAssertFalse(states.contains { BuiltInTailscaleRule.runs($0, enabled: false) })
+        // Not asked yet: neither shown nor started.
+        XCTAssertFalse(BuiltInTailscaleRule.isOffered(nil, enabled: false))
+        XCTAssertFalse(BuiltInTailscaleRule.runs(nil, enabled: true))
+    }
 }

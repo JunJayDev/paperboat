@@ -33,7 +33,7 @@ macOS asks you before Paperboat can use any of these. Each is used only for what
 - **Local Network, all apps:** to find your other devices and connect to them.
 - **Microphone, Paperboat:** so that apps on the other Mac can use this Mac's microphone. Paperboat turns the microphone on only while one of those apps is recording, and the sound goes only to your other Mac. You can switch this off in the Paperboat menu.
 
-To reach a Mac on another network, Paperboat can use Tailscale, if you install it. Tailscale is a separate service with its own privacy policy. Paperboat's connections stay encrypted with TLS when they pass through it.
+To reach a Mac on another network, Paperboat can use Tailscale, if you install its app or turn on built-in Tailscale in Paperboat Host. Tailscale is a separate service with its own privacy policy. Paperboat's connections stay encrypted with TLS when they pass through it.
 
 ## Changes and questions
 

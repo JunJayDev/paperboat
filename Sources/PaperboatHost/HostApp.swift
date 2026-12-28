@@ -165,6 +165,10 @@ final class HostApp: NSObject, NSApplicationDelegate {
         statusTimer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
             self?.refreshStatus()
         }
+        BuiltInTailscale.shared.onChange = { [weak self] in
+            self?.showAddress()
+            self?.refreshStatus()
+        }
         refreshTailscale()
         tailscaleTimer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
             self?.refreshTailscale()
@@ -399,11 +403,17 @@ final class HostApp: NSObject, NSApplicationDelegate {
         Tailscale.status { [weak self] status in
             guard let self else { return }
             self.tailscale = status
-            RemoteAccess.tailscaleAddress = status.state == .running ? status.own?.address : nil
+            BuiltInTailscale.shared.follow(status)
+            self.showAddress()
             let access = RemoteAccess(status, hasApp: FileManager.default.fileExists(atPath: Tailscale.app.path))
             if access != self.remoteAccess { Log.info("tailscale: \(status.state.rawValue)\(status.own.map { ", this Mac is \($0.address)" } ?? "")") }
             self.remoteAccess = access
         }
+    }
+
+    /// What a device that connects is told to come back to from elsewhere.
+    private func showAddress() {
+        RemoteAccess.tailscaleAddress = tailscale?.state == .running ? tailscale?.own?.address : BuiltInTailscale.shared.address
     }
 
     private var listenerIssue: String? {
@@ -455,7 +465,8 @@ final class HostApp: NSObject, NSApplicationDelegate {
             "client": server?.clientNames.first ?? "",
             "clients": server?.clientNames ?? [],
             "tailscale": tailscale?.state.rawValue ?? "",
-            "tailscaleAddress": tailscale?.own?.address ?? "",
+            "tailscaleAddress": RemoteAccess.tailscaleAddress ?? "",
+            "builtInTailscale": BuiltInTailscale.shared.isEnabled,
             "microphone": [
                 "device": microphoneFacts.device?.name ?? "",
                 "defaultInput": microphoneFacts.isDefaultInput,

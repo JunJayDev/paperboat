@@ -1,6 +1,7 @@
 import AppKit
 import CoreVideo
 import PaperboatKit
+import PaperboatTailnetHost
 import PaperboatWired
 import Network
 
@@ -63,6 +64,13 @@ import Network
 //                             loopback at <port> (Paperboat.wiredPort, 7422)
 //   --wired                   the same through usbmuxd, to every iPhone and
 //                             iPad connected by cable
+//   --tailnet <env.json>      as Paperboat Host does with built-in Tailscale:
+//                             joins the test tailnet that file describes
+//                             (Tests/servers/tailnet/run.sh) by itself, with
+//                             its ports there; its node is kept in
+//                             --tailnet-state <dir>. `--tailnet tailscale`
+//                             joins a real one: it prints the page to sign in
+//                             at. Needs a build with PAPERBOAT_TAILNET=1
 //   --copied-files            Copy (⌘C or Edit › Copy) copies three made-up
 //                             files instead of text, for a client that takes
 //                             files: a note, a picture and 3 MB of counting
@@ -1295,8 +1303,24 @@ do {
                     sessionPort: port, pairingPort: port + 1, route: $0)
     }
     wired?.start()
+    var tailnet: HostTailnet?
+    if let file = option("--tailnet") {
+        let test = file == "tailscale" ? [:] : (try? Data(contentsOf: URL(fileURLWithPath: file)))
+            .flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+        guard HostTailnet.isAvailable, let test, let folder = option("--tailnet-state") else {
+            print("mock: --tailnet needs a build with PAPERBOAT_TAILNET=1, the test tailnet's env.json or `tailscale`, and --tailnet-state")
+            exit(1)
+        }
+        let joined = HostTailnet(.init(directory: URL(fileURLWithPath: folder), hostName: option("--tailnet-name") ?? "Paperboat-Mock",
+                                       sessionPort: port, pairingPort: port + 1,
+                                       control: (test["controlURL"] as? String).flatMap(URL.init(string:)), authKey: test["authKey"] as? String))
+        joined.onSignInPage = { print("mock: sign in at \($0.absoluteString)") }
+        joined.onChange = { print("mock: tailnet \(joined.state)") }
+        joined.start(signIn: true)
+        tailnet = joined
+    }
     print("mock: pairing on port \(port + 1); connect a client to this Mac's address")
-    RunLoop.main.run()
+    withExtendedLifetime(tailnet) { RunLoop.main.run() }
 } catch {
     print("mock: could not start: \(error)")
     exit(1)

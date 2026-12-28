@@ -1,12 +1,22 @@
 import Foundation
 import Network
+import Synchronization
 
 /// The accepted peer's address is available even with older clients. This
 /// is only a rate hint, never a check of a device's identity or permissions.
 public enum TailscaleAddress {
+    /// What comes through built-in Tailscale (PaperboatTailnetHost) comes from
+    /// this Mac's own loopback: the ports it comes from right now.
+    private static let builtIn = Mutex<Set<UInt16>>([])
+
+    public static func opened(loopbackPort: UInt16) { builtIn.withLock { _ = $0.insert(loopbackPort) } }
+    public static func closed(loopbackPort: UInt16) { builtIn.withLock { _ = $0.remove(loopbackPort) } }
+
     public static func contains(_ endpoint: NWEndpoint) -> Bool {
-        guard case .hostPort(let host, _) = endpoint else { return false }
+        guard case .hostPort(let host, let port) = endpoint else { return false }
         switch host {
+        case .ipv4(let address) where address.isLoopback:
+            return builtIn.withLock { $0.contains(port.rawValue) }
         case .ipv4(let address): return matches(ipv4: Array(address.rawValue))
         case .ipv6(let address):
             let bytes = Array(address.rawValue)
@@ -84,6 +94,25 @@ public struct TailscaleStatus: Equatable {
     public func peer(at address: String) -> Machine? {
         let address = Discovery.normalized(address)
         return peers.first { ([$0.address] + $0.aliases).contains { Discovery.normalized($0) == address } }
+    }
+}
+
+/// Built-in Tailscale in Paperboat Host, for a Mac without the Tailscale app
+/// (the owner, 2026-12-28): the app, where there is one, stays what reaches
+/// this Mac.
+public enum BuiltInTailscaleRule {
+    /// Whether its switch is shown: to a Mac without Tailscale, and to one
+    /// where it is on, which must be able to turn it off again.
+    /// `status`: what Tailscale on this Mac says; nil while not asked yet.
+    public static func isOffered(_ status: TailscaleStatus?, enabled: Bool) -> Bool {
+        enabled || status?.state == .notInstalled
+    }
+
+    /// Whether it runs: not beside a Tailscale app that is connected, which
+    /// would put this Mac on the network twice, and not before that is known.
+    public static func runs(_ status: TailscaleStatus?, enabled: Bool) -> Bool {
+        guard enabled, let status else { return false }
+        return status.state != .running
     }
 }
 

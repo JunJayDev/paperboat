@@ -126,7 +126,7 @@ The first time you connect, both Macs display the same six-digit code and you cl
 <summary><b>How do I use Paperboat when my Macs are on different networks?</b></summary>
 <br>
 
-Paperboat relies on <a href="https://tailscale.com">Tailscale</a> to reach across networks. Install Tailscale on both Macs and sign in to the same account; Macs running Paperboat Host on your Tailscale network appear in their own section, and a Mac paired at home is recognized by the same pairing. There is nothing to switch when leaving or coming home—Paperboat uses whichever address responds. The other Mac must remain awake, and if the Macs cannot reach each other directly, Tailscale relays the traffic, making the picture softer and slightly later.
+Paperboat relies on <a href="https://tailscale.com">Tailscale</a> to reach across networks. Install Tailscale on both Macs and sign in to the same account; Macs running Paperboat Host on your Tailscale network appear in their own section, and a Mac paired at home is recognized by the same pairing. The Mac that shares its windows can also do without the Tailscale app: turn on Built-in Tailscale in Paperboat Host's settings and sign in there. There is nothing to switch when leaving or coming home—Paperboat uses whichever address responds. The other Mac must remain awake, and if the Macs cannot reach each other directly, Tailscale relays the traffic, making the picture softer and slightly later.
 
 </details>
 

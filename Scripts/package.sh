@@ -25,6 +25,9 @@
 # half is read from the login keychain (item PAPERBOAT_SPARKLE_ACCOUNT, made by
 # Sparkle's generate_keys), or from the file PAPERBOAT_SPARKLE_KEY_FILE names.
 #
+# Built-in Tailscale must be in it: Packages/PaperboatTailnet/Scripts/build-frameworks.sh
+# once before (PAPERBOAT_TAILNET=0 makes a package without, for tests).
+#
 # PAPERBOAT_SIGN_IDENTITY=- signs ad-hoc and without a timestamp: a package for
 # trying the update on this Mac only (Scripts/update-test.sh), never for
 # anyone else.
@@ -68,7 +71,7 @@ else
     KEY=(--account "$PAPERBOAT_SPARKLE_ACCOUNT")
 fi
 
-PAPERBOAT_UPDATES=1 PAPERBOAT_SIGN_IDENTITY=$IDENTITY Scripts/build.sh
+PAPERBOAT_TAILNET=${PAPERBOAT_TAILNET:-1} PAPERBOAT_UPDATES=1 PAPERBOAT_SIGN_IDENTITY=$IDENTITY Scripts/build.sh
 # A release connects only through pairing: the development secret's code
 # (PAPERBOAT_DEV_SECRET, see Scripts/build.sh) must not be in it.
 for exe in build/Paperboat.app/Contents/MacOS/Paperboat "build/Paperboat.app/Contents/Library/LoginItems/Paperboat Host.app/Contents/MacOS/PaperboatHost" \
@@ -106,7 +109,9 @@ rsync -a build/Paperboat.app "$work/dmg/"
 
 # From the inside out: Paperboat Host, the Dock tiles' program, Sparkle's parts,
 # then Paperboat. Paperboat records the microphone for the other Mac's apps.
-sign "$app/Contents/Library/LoginItems/Paperboat Host.app"
+helper="$app/Contents/Library/LoginItems/Paperboat Host.app"
+[ -d "$helper/Contents/Frameworks/TailscaleKit.framework" ] && sign "$helper/Contents/Frameworks/TailscaleKit.framework"
+sign "$helper"
 for helper in "$app/Contents/Helpers/"*; do
     [ -f "$helper" ] && sign "$helper"
 done
