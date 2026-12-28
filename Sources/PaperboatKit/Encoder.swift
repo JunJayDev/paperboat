@@ -2,6 +2,26 @@
 import CoreMedia
 import VideoToolbox
 
+/// When to try again with a new encoder after one has failed: at once the
+/// first time, then at growing intervals, so that a failure that stays (the
+/// hardware taken, a size it refuses) costs next to nothing.
+public struct EncoderRetry {
+    /// Failures with less than half a minute between them.
+    public private(set) var failures = 0
+    /// No picture goes to an encoder before this time.
+    public private(set) var notBefore = -Double.infinity
+    private var last = -Double.infinity
+
+    public init() {}
+
+    public mutating func failed(now: Double) {
+        if now - last > 30 { failures = 0 }
+        last = now
+        failures += 1
+        notBefore = failures == 1 ? now : now + min(10, 0.25 * Double(1 << min(failures - 2, 6)))
+    }
+}
+
 /// Hardware HEVC encoder tuned for delay: no frame reordering, no lookahead,
 /// one picture out for each picture in.
 public final class Encoder {

@@ -790,16 +790,16 @@ final class MockHost {
             let drop = FileDrop(id: id, x: 0, y: 0, files: files)
             print("mock: sending copied files \(id): \(drop.totalSize) bytes")
             client.send(.sendingFiles(drop))
-            FileSender.send(copied.urls, as: drop, over: client.connection, callbacks: queue) { ok in
+            FileSender.send(copied.urls, as: drop, over: client.connection, callbacks: queue, sent: { ok in
                 print("mock: copied files \(id) \(ok ? "sent" : "not sent")")
                 if !ok { client.send(.sendingFailed(id: id)) }
-            }
+            })
         case .dropFiles(let drop):
             let names = drop.files.map { "\($0.name) (\($0.size))" }.joined(separator: ", ")
             print("mock: drop \(drop.id) at \(Int(drop.x)),\(Int(drop.y))\(drop.saveOnly == true ? " to save only" : ""): \(names)")
             client.drops[drop.id] = (drop, Array(repeating: 0, count: drop.files.count))
             finishDropIfComplete(drop.id, of: client)
-        case .videoDelay, .raw:
+        case .videoDelay, .videoReceived, .raw:
             break
 
         // MARK: Sound remote (sound)

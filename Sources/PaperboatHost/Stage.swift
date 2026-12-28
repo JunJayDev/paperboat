@@ -1,6 +1,7 @@
 import AppKit
 import PaperboatKit
 import PaperboatPrivate
+import ScreenCaptureKit
 
 /// The virtual display that ferried windows live on.
 ///
@@ -23,6 +24,15 @@ final class Stage {
     /// The area windows may occupy, in stage points (top-left origin).
     private(set) var visible: CGRect = .zero
 
+    /// Times this opening for the log. Nil for a stage no device asked for
+    /// (the tests of the command line).
+    let opening: OpeningTimer?
+    /// Main queue. The stream the pictures will come from, opened while the
+    /// check still runs; see `EarlyCapture`.
+    private var early: EarlyCapture?
+    /// Main queue. The check has seen the stage's own picture.
+    private var verified = false
+
     /// Top-left corner of the stage in the global coordinate space events and
     /// accessibility use.
     var origin: CGPoint { CGDisplayBounds(displayID).origin }
@@ -32,13 +42,17 @@ final class Stage {
     var pixelWidth: Int { Int((size.width * scale).rounded()) }
     var pixelHeight: Int { Int((size.height * scale).rounded()) }
 
-    var screen: NSScreen? {
+    var screen: NSScreen? { Self.screen(of: displayID) }
+
+    private static func screen(of id: CGDirectDisplayID) -> NSScreen? {
         NSScreen.screens.first {
-            ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value == displayID
+            ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value == id
         }
     }
 
-    private init(display: CGVirtualDisplay, decoy: CGVirtualDisplay?, slot: UInt32, scale: Double, refreshRate: Double) {
+    private init(display: CGVirtualDisplay, decoy: CGVirtualDisplay?, slot: UInt32, scale: Double, refreshRate: Double,
+                 opening: OpeningTimer?) {
+        self.opening = opening
         self.display = display
         self.decoy = decoy
         self.slot = slot
@@ -48,9 +62,10 @@ final class Stage {
     }
 
     /// Room left above the requested size for the stage's own menu bar. The
-    /// real height is measured after the display comes up.
+    /// real height is measured after the display comes up, and remembered
+    /// for the next stage (`StageMenuBar`), for each scale by itself.
     private static let chromeAllowance = 120.0
-    private static let menuBarGuess = 30.0
+    private static func menuBarDefaultsKey(_ factor: Double) -> String { "stageMenuBarHeight@\(Int(factor))x" }
     private static let companyDefaultsKey = "stageCompany"
     /// What versions that knew only one use for the decoy remembered.
     private static let decoyDefaultsKey = "stageNeedsDecoy"
@@ -86,10 +101,14 @@ final class Stage {
     /// other. A second waits for the first. `verify` false leaves out the
     /// capture check: only for `--stage-test` on a Mac where this program may
     /// not record the screen, which a check would ask the user about.
+    /// `opening`: given when a device waits for the stage. Its steps are
+    /// timed, and the stream for its pictures is opened during the check.
     static func create(visibleSize: CGSize, scale: Double, refreshRate: Double, verify: Bool = true,
+                       opening: OpeningTimer? = nil, needed: @escaping () -> Bool = { true },
                        completion: @escaping (Stage?) -> Void) {
         Stage.oneAtATime { done in
-            startBuilding(visibleSize: visibleSize, scale: scale, refreshRate: refreshRate, verify: verify) { stage in
+            startBuilding(visibleSize: visibleSize, scale: scale, refreshRate: refreshRate, verify: verify,
+                          opening: opening, needed: needed) { stage in
                 completion(stage)
                 done()
             }
@@ -111,6 +130,7 @@ final class Stage {
     }
 
     private static func startBuilding(visibleSize: CGSize, scale: Double, refreshRate: Double, verify: Bool,
+                                      opening: OpeningTimer?, needed: @escaping () -> Bool,
                                       completion: @escaping (Stage?) -> Void) {
         var online: UInt32 = 0, active: UInt32 = 0
         CGGetOnlineDisplayList(0, nil, &online)
@@ -125,7 +145,7 @@ final class Stage {
             order.insert(remembered, at: 0)
         }
         build(visibleSize: visibleSize, scale: scale, refreshRate: refreshRate, order: verify ? order : [order[0]],
-              verify: verify, completion: completion)
+              verify: verify, opening: opening, needed: needed, completion: completion)
     }
 
     /// The mode every display is in right now.
@@ -171,7 +191,10 @@ final class Stage {
     /// Builds the stage in the first company of `order`; if capturing it
     /// then returns something else, in the next.
     private static func build(visibleSize: CGSize, scale: Double, refreshRate: Double, order: [Company],
-                              verify: Bool, completion: @escaping (Stage?) -> Void) {
+                              verify: Bool, opening: OpeningTimer?, needed: @escaping () -> Bool,
+                              remember: Bool = true, completion: @escaping (Stage?) -> Void) {
+        // The device may have left while another stage was being built.
+        guard needed() else { return completion(nil) }
         guard let company = order.first else {
             Log.error("stage: capturing the stage returns another display, whatever it is made with")
             return completion(nil)
@@ -183,11 +206,13 @@ final class Stage {
         let slot = (1...).first { !taken.contains($0) }!
         let decoy = company == .afterDecoy ? makeDecoy(slot: slot) : nil
         // Creation order is what matters, so let a decoy register first.
-        DispatchQueue.main.asyncAfter(deadline: .now() + (decoy == nil ? 0 : 0.3)) {
+        whenRegistered(decoy) {
+            guard needed() else { return completion(nil) }
             let factor = scale >= 2 ? 2.0 : 1.0
+            let menuBar = StageMenuBar.height(remembered: UserDefaults.standard.object(forKey: menuBarDefaultsKey(factor)) as? Double)
             let descriptor = makeDescriptor(
                 name: "Paperboat Stage", product: 1, slot: slot,
-                points: CGSize(width: visibleSize.width, height: visibleSize.height + menuBarGuess),
+                points: CGSize(width: visibleSize.width, height: visibleSize.height + menuBar),
                 pixels: CGSize(width: visibleSize.width * factor,
                                height: (visibleSize.height + chromeAllowance) * factor))
             descriptor.terminationHandler = { _, _ in
@@ -197,39 +222,69 @@ final class Stage {
                 Log.error("stage: CGVirtualDisplay could not be created")
                 return completion(nil)
             }
-            let stage = Stage(display: display, decoy: decoy, slot: slot, scale: factor, refreshRate: refreshRate)
+            let stage = Stage(display: display, decoy: decoy, slot: slot, scale: factor, refreshRate: refreshRate,
+                              opening: opening)
             live.append(Held(stage: stage))
 
-            let wanted = CGSize(width: visibleSize.width, height: visibleSize.height + menuBarGuess)
+            let wanted = CGSize(width: visibleSize.width, height: visibleSize.height + menuBar)
             stage.apply(size: wanted) { ok in
                 guard ok else {
                     stage.destroy()
                     return completion(nil)
                 }
+                opening?.reached(.displayUp)
                 if company == .beforeDecoy { stage.decoy = makeDecoy(slot: slot) }
                 Log.info("stage: created display \(stage.displayID), \(company.rawValue)\(stage.decoy.map { " \($0.displayID)" } ?? "")")
-                DispatchQueue.main.asyncAfter(deadline: .now() + (company == .beforeDecoy ? 0.3 : 0)) {
+                whenRegistered(company == .beforeDecoy ? stage.decoy : nil) {
                     stage.arrange()
                     // The arrangement change and the menu bar take a moment to settle.
                     stage.settle(visibleHeight: visibleSize.height, attempts: 3) {
                         restore(modesBefore)
+                        guard needed() else {
+                            stage.destroy()
+                            return completion(nil)
+                        }
                         Log.info("stage: size \(stage.size), visible \(stage.visible), origin \(stage.origin)")
                         stage.reportHeldBack()
+                        stage.rememberMenuBar(visibleHeight: visibleSize.height)
+                        opening?.reached(.settled)
                         guard verify else {
                             Log.info("stage: ready, capture not checked")
                             return completion(stage)
                         }
-                        StageCheck.run(stage: stage) { captured in
+                        StageCheck.run(stage: stage) { captured, stopped in
+                            guard stopped == nil, needed() else {
+                                stage.destroy()
+                                return completion(nil)
+                            }
                             if captured {
+                                stage.verified = true
+                                stage.early?.checkPassed()
                                 Log.info("stage: ready, capture verified")
-                                UserDefaults.standard.set(company.rawValue, forKey: companyDefaultsKey)
+                                if remember { UserDefaults.standard.set(company.rawValue, forKey: companyDefaultsKey) }
+                                if order.count == Company.allCases.count { silentBefore = false }
+                                // Once more, now that the settling is
+                                // shorter: a display may lose its mode only
+                                // a moment after the stage has come to rest.
+                                restore(modesBefore)
+                                opening?.reached(.checked)
                                 return completion(stage)
                             }
                             stage.destroy()
-                            Log.info("stage: capture returned another display with the stage \(company.rawValue)")
+                            // No picture at all, on a Mac that had too much
+                            // to do (2026-12-28), says nothing about how the
+                            // stage was made: what passes next is remembered,
+                            // and slower for good with a decoy, only if the
+                            // opening before went the same way.
+                            let chance = stage.silent && !silentBefore
+                            if stage.silent { silentBefore = true }
+                            Log.info(stage.silent ? "stage: no picture with the stage \(company.rawValue)"
+                                     : "stage: capture returned another display with the stage \(company.rawValue)")
+                            opening?.rebuilt()
                             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
                                 build(visibleSize: visibleSize, scale: scale, refreshRate: refreshRate,
-                                      order: Array(order.dropFirst()), verify: verify, completion: completion)
+                                      order: Array(order.dropFirst()), verify: verify, opening: opening,
+                                      needed: needed, remember: remember && !chance, completion: completion)
                             }
                         }
                     }
@@ -282,6 +337,23 @@ final class Stage {
         return display
     }
 
+    /// Main queue. Goes on once a decoy just made is registered: the window
+    /// server has it online in its mode, and AppKit has been told of it,
+    /// which happens after the display has its number in the order. One the
+    /// system holds back never gets that far; 0.3 s is the longest wait.
+    /// At once without a decoy.
+    private static func whenRegistered(_ decoy: CGVirtualDisplay?, _ body: @escaping () -> Void) {
+        guard let decoy else { return DispatchQueue.main.async(execute: body) }
+        let deadline = uptime() + 0.3
+        func poll() {
+            let id = decoy.displayID
+            let there = CGDisplayIsOnline(id) != 0 && CGDisplayCopyDisplayMode(id) != nil && screen(of: id) != nil
+            guard !there, uptime() < deadline else { return body() }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.01, execute: poll)
+        }
+        DispatchQueue.main.async(execute: poll)
+    }
+
     /// A display the system took for a television is not part of the desktop:
     /// it is not online. Say so in the log, because the system is then also
     /// showing its dialog on the main display.
@@ -304,6 +376,8 @@ final class Stage {
     /// another display by macOS.
     func destroy() {
         guard display != nil else { return }
+        early?.discard()
+        early = nil
         display = nil
         decoy = nil
         Log.info("stage: display \(displayID) removed")
@@ -351,7 +425,7 @@ final class Stage {
                 Log.error("stage: display did not reach \(size); online \(online), mode \(mode.map { "\($0.width)x\($0.height) px \($0.pixelWidth)x\($0.pixelHeight)" } ?? "none"), screen \(self.screen != nil)")
                 return completion(false)
             }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05, execute: poll)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.01, execute: poll)
         }
         poll()
     }
@@ -398,9 +472,20 @@ final class Stage {
 
     /// Measures the usable area and, if the menu bar is not the guessed height,
     /// resizes the display so the usable area comes out exactly as requested.
+    ///
+    /// How it knows that the arrangement and the menu bar have settled is
+    /// said at `StageSettling`. On a Mac with mirrored displays the whole of
+    /// the old wait stays: there the other displays are given new modes in
+    /// this time, which `restore` then puts back, and nothing says when the
+    /// system is through with that.
     private func settle(visibleHeight: Double, attempts: Int, completion: @escaping () -> Void) {
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+        var settling = StageSettling(size: size, visibleHeight: visibleHeight, since: uptime(), quick: !Stage.anyMirrored)
+        func look() {
             self.measure()
+            let seen = StageSettling.Look(bounds: self.bounds, screen: self.screenBounds, visible: self.visible)
+            guard settling.settled(seen, now: uptime()) else {
+                return DispatchQueue.main.asyncAfter(deadline: .now() + 0.01, execute: look)
+            }
             let error = self.visible.height - visibleHeight
             guard abs(error) >= 1, attempts > 0 else { return completion() }
             let corrected = CGSize(width: self.size.width, height: self.size.height - error)
@@ -410,6 +495,57 @@ final class Stage {
                 self.settle(visibleHeight: visibleHeight, attempts: attempts - 1, completion: completion)
             }
         }
+        DispatchQueue.main.async(execute: look)
+    }
+
+    /// Whether any display shows the same as another one.
+    private static var anyMirrored: Bool {
+        var count: UInt32 = 0
+        var ids = [CGDirectDisplayID](repeating: 0, count: 16)
+        CGGetOnlineDisplayList(16, &ids, &count)
+        return ids.prefix(Int(count)).contains { CGDisplayIsInMirrorSet($0) != 0 }
+    }
+
+    /// AppKit's rectangle for the stage in global coordinates, which count
+    /// from the top of the main display; AppKit's own count from its bottom.
+    /// It lags behind `bounds` until AppKit has heard of a change.
+    private var screenBounds: CGRect? {
+        guard let frame = screen?.frame, let main = NSScreen.screens.first?.frame else { return nil }
+        return CGRect(x: frame.minX, y: main.maxY - frame.maxY, width: frame.width, height: frame.height)
+    }
+
+    /// Main queue, once settled: the menu bar's height is the next stage's
+    /// guess, if the usable area came out as it should.
+    private func rememberMenuBar(visibleHeight: Double) {
+        guard abs(visible.height - visibleHeight) < 1,
+              let height = StageMenuBar.measured(visible: visible, size: size) else { return }
+        let key = Stage.menuBarDefaultsKey(scale)
+        guard (UserDefaults.standard.object(forKey: key) as? Double) != height else { return }
+        UserDefaults.standard.set(height, forKey: key)
+        Log.info("stage: the menu bar is \(height) points high; remembered for the next stage")
+    }
+
+    /// The check of this stage ended without a single picture. Main queue.
+    var silent = false
+    /// The last opening's first stage gave no picture. Main queue.
+    private static var silentBefore = false
+
+    // MARK: The stream for the pictures
+
+    /// Main queue, while the check runs: opens the stream a device's
+    /// pictures will come from. `display` is the stage as ScreenCaptureKit
+    /// lists it. Only for a stage a device waits for, and once.
+    func openEarly(_ display: SCDisplay, in content: SCShareableContent) {
+        guard opening != nil, early == nil, !verified, self.display != nil else { return }
+        early = EarlyCapture(stage: self, display: display, in: content)
+    }
+
+    /// Main queue. Hands that stream over, once, and never before the check
+    /// has passed: until then it may show another display.
+    func takeEarly() -> EarlyCapture? {
+        guard verified else { return nil }
+        defer { early = nil }
+        return early
     }
 
     private func measure() {

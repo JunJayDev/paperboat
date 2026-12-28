@@ -289,4 +289,15 @@ final class NearestPointTests: XCTestCase {
         XCTAssertEqual(NearestPoint.on([iPad, other], to: CGPoint(x: -100, y: 1000)), CGPoint(x: -100, y: 981))
         XCTAssertNil(NearestPoint.on([], to: .zero))
     }
+
+    func testStreamingAdditionsAreOptionalBothWays() throws {
+        let received = try JSONDecoder().decode(ClientMessage.self, from: JSONEncoder().encode(ClientMessage.videoReceived(bytes: 5_000_000_000)))
+        guard case .videoReceived(let bytes) = received else { return XCTFail("\(received)") }
+        XCTAssertEqual(bytes, 5_000_000_000)
+        // An older client's hello and an older host's welcome say nothing.
+        let hello = try JSONDecoder().decode(Hello.self, from: Data(#"{"version":5,"clientName":"iPhone"}"#.utf8))
+        XCTAssertNil(hello.soundCodecs)
+        let old = #"{"version":5,"hostName":"Mac","screenRecording":true,"accessibility":true}"#
+        XCTAssertNil(try JSONDecoder().decode(Welcome.self, from: Data(old.utf8)).videoReceipts)
+    }
 }

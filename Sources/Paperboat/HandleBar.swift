@@ -8,7 +8,9 @@ import PaperboatKit
 ///
 /// There is one bar. It belongs to the fetched window that has the keyboard,
 /// sits just outside its top left corner and moves with it. It is outside
-/// because everything inside the window is the remote app's picture.
+/// because everything inside the window is the remote app's picture. While
+/// the window waits for a lost connection the bar says so, and its first
+/// button closes the window here instead.
 final class HandleBar: NSObject {
     /// Where the bar is, tried in this order.
     enum Placement: String {
@@ -28,6 +30,11 @@ final class HandleBar: NSObject {
     private(set) weak var window: MirrorWindow?
     private(set) var placement = Placement.above
     private var hideTimer: Timer?
+    private var stack = NSStackView()
+    private let back: NSButton = HandleBar.button(title: "", symbol: HandleBar.backSymbol, help: "")
+    private let status = NSTextField(labelWithString: L("正在重新连接…", "Reconnecting…"))
+    private let statusDivider = NSBox()
+    private(set) var isWaiting = false
 
     var onSendBack: ((UInt32) -> Void)?
     var onList: (() -> Void)?
@@ -59,8 +66,6 @@ final class HandleBar: NSObject {
         content.layer?.cornerCurve = .continuous
         content.layer?.masksToBounds = true
 
-        let back = Self.button(title: L("送回", "Send Back"), symbol: "arrow.uturn.backward",
-                               help: L("把这个窗口放回对方 Mac，窗口不会关闭", "Put this window back on the other Mac. It stays open."))
         back.target = self
         back.action = #selector(sendBack)
         let list = Self.button(title: "", symbol: "macwindow.on.rectangle", help: L("对方 Mac 的窗口…", "Window List…"))
@@ -68,8 +73,12 @@ final class HandleBar: NSObject {
         list.action = #selector(showList)
         let divider = NSBox()
         divider.boxType = .separator
+        statusDivider.boxType = .separator
+        status.font = .systemFont(ofSize: 12, weight: .medium)
+        status.textColor = .secondaryLabelColor
 
-        let stack = NSStackView(views: [back, divider, list])
+        // A hidden view takes no room in the stack.
+        stack = NSStackView(views: [status, statusDivider, back, divider, list])
         stack.orientation = .horizontal
         stack.spacing = 4
         stack.edgeInsets = NSEdgeInsets(top: 0, left: 8, bottom: 0, right: 8)
@@ -81,10 +90,28 @@ final class HandleBar: NSObject {
             stack.topAnchor.constraint(equalTo: content.topAnchor),
             stack.bottomAnchor.constraint(equalTo: content.bottomAnchor),
             divider.heightAnchor.constraint(equalToConstant: 14),
+            statusDivider.heightAnchor.constraint(equalToConstant: 14),
         ])
         content.addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
                                                owner: self, userInfo: nil))
         panel.contentView = content
+        word()
+    }
+
+    private static let backSymbol = "arrow.uturn.backward"
+
+    /// What the bar says and offers now, and its width for that.
+    private func word() {
+        status.isHidden = !isWaiting
+        statusDivider.isHidden = !isWaiting
+        let help = isWaiting
+            ? L("关闭这个正在等待的窗口；它在对方 Mac 上仍保持打开", "Close this waiting window. It stays open on the other Mac.")
+            : L("把这个窗口放回对方 Mac，窗口不会关闭", "Put this window back on the other Mac. It stays open.")
+        back.title = isWaiting ? L("关闭", "Close") : L("送回", "Send Back")
+        back.image = NSImage(systemSymbolName: isWaiting ? "xmark" : Self.backSymbol, accessibilityDescription: help)
+        back.imagePosition = .imageLeading
+        back.toolTip = help
+        back.setAccessibilityLabel(help)
         let size = stack.fittingSize
         panel.setContentSize(NSSize(width: ceil(size.width), height: Self.height))
     }
@@ -103,6 +130,13 @@ final class HandleBar: NSObject {
 
     /// Attaches the bar to `window`, or takes it away with nil.
     func follow(_ window: MirrorWindow?) {
+        // Before it is placed: the two states differ in width.
+        let waiting = window?.isWaiting ?? false
+        if waiting != isWaiting {
+            isWaiting = waiting
+            word()
+            if window === self.window { reposition() }
+        }
         guard window !== self.window || (window != nil && !panel.isVisible) else { return }
         hideTimer?.invalidate()
         panel.parent?.removeChildWindow(panel)
@@ -204,6 +238,7 @@ final class HandleBar: NSObject {
             "window": window.map { Int($0.remoteID) } ?? 0,
             "placement": placement.rawValue,
             "shown": window != nil && panel.isVisible && panel.alphaValue > 0,
+            "waiting": isWaiting,
             "frame": [panel.frame.minX, panel.frame.minY, panel.frame.width, panel.frame.height],
         ]
     }

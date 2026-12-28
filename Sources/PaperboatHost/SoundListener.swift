@@ -20,8 +20,9 @@ final class SoundListener {
     /// Has the session route the stage's sound again; any queue.
     private let restage: () -> Void
     private let queue = DispatchQueue(label: "paperboat.listen", qos: .userInitiated)
-    /// The tap's IO block runs here, and the sound is sent from here.
+    /// The tap's IO block runs here, and hands the sound to `sender`.
     private let io = DispatchQueue(label: "paperboat.listen.io", qos: .userInteractive)
+    private let sender: SoundSender
 
     // Shared with the session's queue.
     private let lock = NSLock()
@@ -48,16 +49,11 @@ final class SoundListener {
 
     // `io` only.
     private var cutoff = QuietCutoff()
-    private var seq: UInt32 = 0
-    private var sent = 0, dropped = 0
-
-    /// Sound is dropped rather than queued once this much waits to be sent,
-    /// as for the stage's sound.
-    private static let backlogLimit = 1_000_000
 
     init(connection: PaperboatConnection, restage: @escaping () -> Void) {
         self.connection = connection
         self.restage = restage
+        sender = SoundSender(name: "listen", connection: connection)
     }
 
     /// Any queue. The app listened to, if one is.
@@ -190,10 +186,12 @@ final class SoundListener {
         guard let tap else { return }
         self.tap = nil
         tap.stop()
+        // After what the tap still delivered.
         io.async {
-            Log.info("listen: stopped; \(self.sent) pieces sent, \(self.dropped) dropped for backlog")
-            self.sent = 0
-            self.dropped = 0
+            self.sender.pause()
+            self.sender.takeStats { stats in
+                Log.info("listen: stopped; \(stats.sent) pieces sent, \(stats.dropped) dropped for backlog")
+            }
         }
     }
 
@@ -242,17 +240,10 @@ final class SoundListener {
         }
         guard let samples = format.s16(from: buffers), !samples.isEmpty else { return }
         let frames = PCM.frames(inS16: samples, channels: format.channels)
-        guard cutoff.send(silent: QuietCutoff.silent(samples), seconds: Double(frames) / format.sampleRate) else { return }
-        seq &+= 1
-        guard connection.pendingBytes < Self.backlogLimit else {
-            dropped += 1
-            return
+        guard cutoff.send(silent: QuietCutoff.silent(samples), seconds: Double(frames) / format.sampleRate) else {
+            return sender.pause()
         }
-        let header = AudioFrameHeader(seq: seq, captureTime: UInt64(uptime() * 1e9),
-                                      sampleRate: UInt32(format.sampleRate.rounded()),
-                                      channels: UInt8(clamping: format.channels), codec: .pcm16)
-        connection.send(.audio, header.encoded(with: samples))
-        sent += 1
+        sender.send(samples, channels: format.channels, sampleRate: format.sampleRate, captured: uptime())
     }
 }
 

@@ -22,6 +22,10 @@ public final class AudioPlayer {
     /// The device to play to, by its unique ID; nil for the system's output.
     private let deviceUID: String?
     #endif
+    /// The wait before playing follows the link (`BufferTarget`): for the
+    /// remote Mac's sound. The microphone played on the host keeps the wait
+    /// it always had.
+    private let adapts: Bool
     private let queue: DispatchQueue
 
     // All below: `queue` only.
@@ -35,6 +39,8 @@ public final class AudioPlayer {
     /// two channels, so that mono plays on both sides.
     private var format: AVAudioFormat?
     private var jitter = JitterBuffer<AVAudioPCMBuffer>(target: 0, limit: 0)
+    /// How much sound waits before playback starts.
+    private var target = BufferTarget()
     /// Bumped whenever the player is flushed, so that the completions of the
     /// buffers it dropped are not taken for played ones.
     private var generation = 0
@@ -44,11 +50,13 @@ public final class AudioPlayer {
     private var lastStartAttempt = -Double.infinity
     private var startFailing = false
     private var formatReported = false
+    /// For sound that arrives as Opus packets, made for the first one.
+    private var decoder: SoundDecoder?
+    private var undecodableReported = false
     private var lastReport = uptime()
 
     private static let idleTimeout = 5.0
-    /// Sound waiting before playback starts, and the most that may wait.
-    private static let bufferTarget = 0.06
+    /// The most sound that may wait.
     private static let bufferLimit = 0.25
 
     /// Plays to the system's output.
@@ -56,6 +64,7 @@ public final class AudioPlayer {
         self.name = name
         self.muted = muted
         self.volume = volume
+        adapts = true
         #if os(macOS)
         deviceUID = nil
         #endif
@@ -68,10 +77,15 @@ public final class AudioPlayer {
         self.name = name
         muted = false
         volume = nil
+        adapts = false
         self.deviceUID = deviceUID
         queue = DispatchQueue(label: "paperboat.\(name)", qos: .userInteractive)
     }
     #endif
+
+    deinit {
+        if let observer { NotificationCenter.default.removeObserver(observer) }
+    }
 
     /// Any queue.
     public func receive(_ header: AudioFrameHeader, _ samples: Data) {
@@ -90,10 +104,20 @@ public final class AudioPlayer {
         }
     }
 
-    private func handle(_ header: AudioFrameHeader, _ samples: Data) {
+    private func handle(_ header: AudioFrameHeader, _ piece: Data) {
         let channels = Int(header.channels)
         let now = uptime()
         lastHeader = header
+        guard let samples = decoded(header, piece) else {
+            if !undecodableReported {
+                undecodableReported = true
+                Log.error("\(name): could not decode \(piece.count) bytes of \(header.codec), "
+                    + "\(header.sampleRate) Hz, \(channels) channels; leaving such pieces out")
+            }
+            return
+        }
+        let frames = PCM.frames(inS16: samples, channels: channels)
+        guard frames > 0, header.sampleRate > 0 else { return }
         lastArrival = now
         meter.add(s16: samples, channels: channels, sampleRate: Double(header.sampleRate))
         if now - lastReport >= 5 { report() }
@@ -111,17 +135,42 @@ public final class AudioPlayer {
             if format != nil { Log.info("\(name): now \(header.sampleRate) Hz, \(channels) channels") }
             tearDown()
             format = wanted
-            jitter = JitterBuffer(target: Int(Self.bufferTarget * wanted.sampleRate),
+            jitter = JitterBuffer(target: Int(target.seconds * wanted.sampleRate),
                                   limit: Int(Self.bufferLimit * wanted.sampleRate))
         }
-        let frames = PCM.frames(inS16: samples, channels: channels)
-        guard frames > 0, let buffer = AVAudioPCMBuffer(pcmFormat: wanted, frameCapacity: AVAudioFrameCount(frames)),
+        guard let buffer = AVAudioPCMBuffer(pcmFormat: wanted, frameCapacity: AVAudioFrameCount(frames)),
               let planes = buffer.floatChannelData else { return }
         PCM.floats(fromS16: samples, channels: channels,
                    into: (0..<Int(wanted.channelCount)).map { planes[$0] }, frames: frames)
         buffer.frameLength = AVAudioFrameCount(frames)
+        let opening = engine == nil
         guard startEngine(wanted) else { return }
+        if adapts {
+            let before = target.seconds
+            target.arrived(at: now, captured: Double(header.captureTime) / 1e9, duration: Double(frames) / wanted.sampleRate)
+            if target.seconds != before {
+                jitter.target = Int(target.seconds * wanted.sampleRate)
+                Log.info(String(format: "%@: %@; %.0f ms wait before playing", name,
+                                target.seconds > before ? "sound came late" : "no gaps for a while", target.seconds * 1000))
+            }
+        }
         perform(jitter.push(buffer, frames: frames))
+        // A sound shorter than the wait never starts, so no completion
+        // comes to close the output or discard those samples.
+        if opening, !jitter.playing { checkIdle() }
+    }
+
+    /// The piece as interleaved 16-bit samples; nil when it cannot be decoded.
+    private func decoded(_ header: AudioFrameHeader, _ piece: Data) -> Data? {
+        switch header.codec {
+        case .pcm16:
+            return piece
+        case .opus:
+            guard Double(header.sampleRate) == SoundDecoder.sampleRate else { return nil }
+            let channels = Int(header.channels)
+            if decoder?.channels != channels { decoder = SoundDecoder(channels: channels) }
+            return decoder?.decode(piece)
+        }
     }
 
     /// True once an engine and the player are running.
@@ -210,7 +259,10 @@ public final class AudioPlayer {
     private func consumed(_ generation: Int) {
         guard generation == self.generation, jitter.playing else { return }
         jitter.played()
-        if !jitter.playing { checkIdle() }
+        if !jitter.playing {
+            target.ranDry(at: uptime())
+            checkIdle()
+        }
     }
 
     /// Takes the engine down once no sound has arrived for a while.
@@ -260,12 +312,14 @@ public final class AudioPlayer {
                 "frequency": meter.frequency,
                 "playing": jitter.playing,
                 "queuedMs": Double(jitter.queuedFrames) / sampleRate * 1000,
+                "targetMs": target.seconds * 1000,
                 "underruns": jitter.underruns,
                 "droppedMs": Double(jitter.droppedFrames) / sampleRate * 1000,
                 "engineRunning": engine?.isRunning == true,
             ]
             if let header = lastHeader {
                 result["seq"] = Int(header.seq)
+                result["codec"] = "\(header.codec)"
                 result["sampleRate"] = Int(header.sampleRate)
                 result["channels"] = Int(header.channels)
             }

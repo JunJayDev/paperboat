@@ -33,14 +33,18 @@ final class CursorStore {
 /// with a stage for this Mac: what it does with the keyboard, the menus,
 /// the clipboard and the input source it does only while one of its own
 /// windows has the keyboard.
+///
+/// When the connection is lost it stays, without a session: its windows keep
+/// their place and their last picture (`hold`), and the next session's stage
+/// carries on with them (`resume`).
 final class MirrorManager {
-    private let session: RemoteSession
+    /// Nil while the connection is lost, or the host has no stage.
+    private var session: RemoteSession?
     /// The Mac (`MacLink.id`) and its name.
     let mac: Int
     let macName: String
-    let cursors = CursorStore()
-    let mapping: StageMapping
-    private let stageSize: CGSize
+    private(set) var cursors = CursorStore()
+    private(set) var mapping: StageMapping
 
     private var windows: [UInt32: MirrorWindow] = [:]
     /// Windows to put in front of every app when they appear.
@@ -57,7 +61,7 @@ final class MirrorManager {
     private var buffer: CVPixelBuffer?
     /// The rectangle of the stage `buffer` covers, in stage points.
     private(set) var region = CGRect.zero
-    private let scale: Double
+    private var scale: Double
     private(set) var shownSeq: UInt32 = 0
     private var frontID: UInt32?
     private var lastSentPoint: CGPoint?
@@ -106,7 +110,7 @@ final class MirrorManager {
     }
     /// The window whose close button the left button went down on, while
     /// that button means "send back": the press is ours, not the host's.
-    private var closePress: UInt32?
+    private weak var closePress: MirrorWindow?
 
     /// Whether a fetched window's red button sends the window back instead of
     /// closing it on the other Mac. ⌥-click always closes.
@@ -115,6 +119,38 @@ final class MirrorManager {
         set { UserDefaults.standard.set(newValue, forKey: "closeSendsBack") }
     }
     private var hadWindows = false
+
+    // MARK: A lost connection
+
+    /// The windows that wait for the connection, or for their first picture
+    /// after it is back.
+    private var kept = KeptWindows()
+    /// Some of them were on the screen when the connection was lost, and not
+    /// all are back.
+    private var returning = false
+    private var waitingTimer: Timer?
+    private var alongTimer: Timer?
+    /// The layout applied last, and whether it said something about a window
+    /// that could not be shown yet.
+    private var lastGeometry: Geometry?
+    private var overdue = false
+    /// The ordinary windows on the host's stage, front to back. While windows
+    /// come back, the order here is the one from before.
+    private var hostOrder: [UInt32] = []
+    /// The order the host was asked to restore, and until when that is
+    /// waited for.
+    private var orderAsked: (ids: [UInt32], until: Double)?
+    /// The windows were fetched again without the host's keyboard, because
+    /// the user was elsewhere: the host is told when they come back to one.
+    private var focusOwed = false
+    /// The mouse buttons whose press went to the host.
+    private var buttonsDown: Set<Int> = []
+    /// Windows the user has sent back that are still on the stage.
+    private var sentBack: Set<UInt32> = []
+    /// A layout can still show a window after its return was cancelled.
+    private var dismissed: Set<UInt32> = []
+    /// Asks the host for a window again.
+    var onFetch: ((KeptWindows.Window, Bool) -> Void)?
 
     /// Outlines by window, and the latest one seen per kind of window. A menu
     /// lives for a second or two; by the time its own outline has been
@@ -135,7 +171,7 @@ final class MirrorManager {
     private var keyObservers: [NSObjectProtocol] = []
     /// Keys the host currently believes are held down.
     private var keysDown: Set<UInt16> = []
-    let menus: MenuProxy
+    private(set) lazy var menus: MenuProxy = MenuProxy(send: { [weak self] in self?.send($0) })
     /// The app whose menus are showing.
     private var menuPID: Int32?
 
@@ -143,10 +179,8 @@ final class MirrorManager {
         self.session = session
         self.mac = mac
         self.macName = macName
-        self.stageSize = CGSize(width: stage.width, height: stage.height)
         self.scale = stage.scale
         self.mapping = StageMapping(localVisible: screen.visibleFrame, stageVisible: stage.visible.cgRect)
-        self.menus = MenuProxy(send: { [weak session] in session?.send($0) })
         handle.onSendBack = { [weak self] id in self?.onSendBack?(id) }
         handle.onList = { [weak self] in self?.onList?() }
         installEventMonitor()
@@ -178,6 +212,16 @@ final class MirrorManager {
         keyboardTimer?.invalidate()
     }
 
+    /// Nothing is kept for later: what the host was not told while the
+    /// connection was away, it is not told at all.
+    private func send(_ message: ClientMessage) { session?.send(message) }
+
+    /// Whether what is done to `window` reaches the host: not while it waits.
+    private func takesInput(_ window: NSWindow?) -> Bool {
+        guard session != nil else { return false }
+        return (window as? MirrorWindow).map { owns($0) && !kept.contains($0.remoteID) } ?? true
+    }
+
     /// Whether `window` is one of this Mac's windows here. Another Mac's may
     /// carry the same number.
     func owns(_ window: NSWindow?) -> Bool {
@@ -188,11 +232,14 @@ final class MirrorManager {
     /// The remote app's menus replace Paperboat's while one of its windows has
     /// the keyboard, and only then.
     private func keyWindowChanged() {
-        if NSApp.isActive, owns(NSApp.keyWindow) {
+        if NSApp.isActive, owns(NSApp.keyWindow), takesInput(NSApp.keyWindow) {
             menus.activate()
         } else {
             releaseKeys()
-            if NSApp.keyWindow != nil { menus.deactivate() }
+            // A window that waits keeps its app's menus for as long as
+            // nothing else shows that it does (`KeptWindows.unseen`).
+            let unseen = (NSApp.keyWindow as? MirrorWindow).map { owns($0) && !takesInput($0) && !$0.isWaiting } ?? false
+            if NSApp.keyWindow != nil, !unseen { menus.deactivate() }
         }
         handle.follow(handleOwner())
     }
@@ -221,8 +268,8 @@ final class MirrorManager {
         guard !keysDown.isEmpty else { return }
         let now = uptime()
         for code in keysDown {
-            session.send(.key(KeyEvent(keyCode: code, down: false, modifier: Self.modifierKeys[code] != nil,
-                                       flags: 0, isRepeat: false, keyboardType: 0, time: now)))
+            send(.key(KeyEvent(keyCode: code, down: false, modifier: Self.modifierKeys[code] != nil,
+                               flags: 0, isRepeat: false, keyboardType: 0, time: now)))
         }
         keysDown.removeAll()
     }
@@ -237,12 +284,17 @@ final class MirrorManager {
     var latestBuffer: CVPixelBuffer? { buffer }
 
     func closeAll() {
+        session = nil
         handle.follow(nil)
         menus.deactivate()
         pendingTimer?.invalidate()
+        waitingTimer?.invalidate()
+        alongTimer?.invalidate()
+        kept = KeptWindows()
+        returning = false
         for window in windows.values {
             window.releaseFloating()
-            window.orderOut(nil)
+            if window.info.layer == 0 { window.leave() } else { window.orderOut(nil) }
         }
         windows.removeAll()
         layout = []
@@ -292,7 +344,7 @@ final class MirrorManager {
         }
         // Back to front: each comes before the ones raised earlier.
         for window in own.reversed() {
-            session.send(.focus(windowID: window.remoteID))
+            send(.focus(windowID: window.remoteID))
             window.orderFront(nil)
         }
         front.makeKeyAndOrderFront(nil)
@@ -315,6 +367,7 @@ final class MirrorManager {
     // MARK: Pictures and layout
 
     func receive(_ geometry: Geometry) {
+        guard session != nil else { return }
         if geometry.frameSeq <= shownSeq {
             CATransaction.begin()
             CATransaction.setDisableActions(true)
@@ -343,12 +396,15 @@ final class MirrorManager {
     }
 
     func present(_ buffer: CVPixelBuffer, _ header: VideoFrameHeader) {
+        guard session != nil else { return }
         shownSeq = header.seq
         self.buffer = buffer
         region = CGRect(x: Double(header.originX) / scale, y: Double(header.originY) / scale,
                         width: Double(CVPixelBufferGetWidth(buffer)) / scale,
                         height: Double(CVPixelBufferGetHeight(buffer)) / scale)
-        let due = pending.last { $0.frameSeq <= header.seq }
+        // A layout that came ahead of its picture is due once more, for the
+        // windows that waited for the picture.
+        let due = pending.last { $0.frameSeq <= header.seq } ?? (overdue ? lastGeometry : nil)
         pending.removeAll { $0.frameSeq <= header.seq }
         if pending.isEmpty { pendingTimer?.invalidate() }
         CATransaction.begin()
@@ -360,7 +416,8 @@ final class MirrorManager {
 
     private func refreshContents() {
         guard let buffer, let surface = CVPixelBufferGetIOSurface(buffer)?.takeUnretainedValue() else { return }
-        for window in windows.values {
+        // One that waits keeps its last picture until its next one is here.
+        for window in windows.values where !kept.contains(window.remoteID) {
             window.mirrorView.show(surface, region: region)
         }
     }
@@ -369,10 +426,24 @@ final class MirrorManager {
         // The system's cover over a window's three buttons is a window on
         // the host. Here it is none: it is part of the picture of the
         // window it lies on, shown as it is.
-        let incoming = geometry.windows.filter { $0.controlsOf == nil }
+        let incoming = geometry.windows.filter { $0.controlsOf == nil && !dismissed.contains($0.id) }
         let ids = Set(incoming.map(\.id))
-        minimized = Set(geometry.minimized)
-        for (id, window) in windows where !ids.contains(id) {
+        let drawn = buffer != nil && geometry.frameSeq <= shownSeq
+        lastGeometry = geometry
+        overdue = false
+        hostOrder = incoming.filter { $0.layer == 0 }.map(\.id)
+        var back: [UInt32] = []
+        for id in geometry.minimized where kept.contains(id) {
+            if kept.isHeld(id) {
+                if kept.isAsked(id) { overdue = true }
+                continue
+            }
+            // Minimized on the host while it was on its way here.
+            kept.remove(id)
+            back.append(id)
+        }
+        minimized = Set(geometry.minimized).subtracting(dismissed).union(kept.docked)
+        for (id, window) in windows where !ids.contains(id) && !kept.contains(id) {
             // What floated over it finds another window below, and it lets
             // go of the window it floated over itself.
             window.releaseFloating()
@@ -382,14 +453,26 @@ final class MirrorManager {
                 // click brings it back (see `windowLeftDock`).
                 if !window.isMiniaturized { window.miniaturize(nil) }
             } else {
-                window.orderOut(nil)
+                // One its app closed has shown its own end in the picture.
+                if sentBack.contains(id) { window.leave() } else { window.orderOut(nil) }
                 windows[id] = nil
             }
         }
+        sentBack.formIntersection(ids.union(minimized))
 
         var created: [MirrorWindow] = []
         // Back to front, so new windows stack the way they do on the host.
         for info in incoming.reversed() {
+            if kept.contains(info.id) {
+                // Its new place and its new picture take over together, once
+                // the host has said that it stands where it belongs.
+                guard drawn, !kept.isHeld(info.id) else {
+                    overdue = true
+                    continue
+                }
+                kept.remove(info.id)
+                back.append(info.id)
+            }
             var frame = mapping.local(fromStage: info.frame.cgRect)
             if let window = windows[info.id] {
                 if info.id == drag?.id {
@@ -415,15 +498,21 @@ final class MirrorManager {
                     // other Mac's desktop around itself. Wait for the outline,
                     // but not for long.
                     window.alphaValue = 0
-                    let id = info.id
-                    DispatchQueue.main.asyncAfter(deadline: .now() + Self.outlineWait) { [weak self] in
-                        self?.windows[id]?.alphaValue = 1
+                    DispatchQueue.main.asyncAfter(deadline: .now() + Self.outlineWait) { [weak window] in
+                        window?.alphaValue = 1
                     }
                 }
             }
         }
-        layout = incoming
+        let keepsOrder = orderStands()
+        layout = keepsOrder ? merged(incoming) : incoming
         for window in created where window.info.layer == 0 {
+            // One the user fetched. Not what its app opens by itself.
+            if window.info.pulled == true {
+                window.alphaValue = 0
+                // Outside of this layout's transaction, which has no animations.
+                DispatchQueue.main.async { [weak window] in window?.appear() }
+            }
             // A window handed over by dragging it against the other Mac's
             // edge arrives while another app is in front here: it comes over
             // that app, where the pointer is about to come looking for it.
@@ -438,7 +527,8 @@ final class MirrorManager {
             }
         }
         floatOverOwners()
-        restack(created: created)
+        restack(created: created, keepsOrder: keepsOrder)
+        for id in back { windows[id]?.setWaiting(false) }
         // Its window may have gone, moved, changed size, or only now be
         // known as fetched.
         handle.follow(handleOwner())
@@ -450,6 +540,7 @@ final class MirrorManager {
             hadWindows = false
             onEmpty?()
         }
+        if !back.isEmpty { cameBack() }
         // Everything left is in the Dock: nothing of Paperboat's is on screen, so
         // do not bring the window list up on top of the user's other work.
     }
@@ -483,26 +574,31 @@ final class MirrorManager {
         }
     }
 
-    /// Makes the local stacking order agree with the host's.
-    private func restack(created: [MirrorWindow]) {
+    /// Makes the local stacking order agree with the host's. `keepsOrder`:
+    /// not now, for windows are coming back and the order here leads.
+    private func restack(created: [MirrorWindow], keepsOrder: Bool) {
         let normal = layout.filter { $0.layer == 0 }.compactMap { windows[$0.id] }
         let floating = layout.filter { $0.layer > 0 }.compactMap { windows[$0.id] }
         let alone = floating.filter { $0.parent == nil }
 
-        if let front = normal.first, front.remoteID != frontID {
+        if keepsOrder {
+            frontID = hostOrder.first
+        } else if let front = normal.first, front.remoteID != frontID {
             frontID = front.remoteID
             // A window the host brought forward (newly pulled, newly opened, or
             // raised by its app) comes forward here too — but only while the
             // user is working in Paperboat, never over another app, and never
             // over a window of another Mac that has the keyboard.
-            if NSApp.isActive, created.contains(front) || owns(NSApp.keyWindow) || NSApp.keyWindow == nil {
+            let key = NSApp.keyWindow as? MirrorWindow
+            if NSApp.isActive, created.contains(front) || owns(key) || NSApp.keyWindow == nil
+                || (key?.isLeaving == true && key?.manager === self) {
                 front.makeKeyAndOrderFront(nil)
             }
         } else if normal.isEmpty {
             frontID = nil
         }
 
-        for group in [normal, alone] where group.count > 1 {
+        for group in keepsOrder ? [alone] : [normal, alone] where group.count > 1 {
             let local = NSApp.orderedWindows.compactMap { $0 as? MirrorWindow }.filter { group.contains($0) }
             guard local != group else { continue }
             for index in 1..<group.count {
@@ -524,8 +620,9 @@ final class MirrorManager {
     /// The user took a window out of the local Dock. If it is still minimized
     /// on the host, ask for it back.
     private func windowLeftDock(_ window: MirrorWindow) {
+        if kept.contains(window.remoteID) { return keptWindowLeftDock(window) }
         guard minimized.contains(window.remoteID) else { return }
-        session.send(.pull(windowID: window.remoteID, focus: true, screen: screenInfo))
+        send(.pull(windowID: window.remoteID, focus: true, screen: screenInfo))
     }
 
     // MARK: Outlines
@@ -545,7 +642,8 @@ final class MirrorManager {
         // Only an outline that fits any size can stand in for another window's.
         if shape.mask == nil { shapeByKind[Self.kind(window.info)] = shape }
         window.mirrorView.setShape(shape)
-        window.alphaValue = 1
+        // Only floating windows wait for it; a fetched one may be fading in.
+        if window.info.layer > 0 { window.alphaValue = 1 }
         window.invalidateShadow()
     }
 
@@ -682,6 +780,7 @@ final class MirrorManager {
     }
 
     func forwardMouse(_ kind: MouseKind, button: Int, event: NSEvent) {
+        if let window = event.window as? MirrorWindow, !owns(window) { return }
         // Taken before the window is moved below: the event's position is
         // relative to the window as it was when the event happened.
         let pointer = screenPoint(for: event)
@@ -689,6 +788,19 @@ final class MirrorManager {
         if button == 0, closeButtonTook(kind, event: event, pointer: pointer) { return }
         if kind == .move, let window = event.window as? MirrorWindow, window === handle.window {
             handle.pointerMoved(fromTop: window.frame.maxY - pointer.y)
+        }
+        guard takesInput(event.window) else {
+            // A click that goes nowhere must not pass for one that did.
+            if kind == .down { NSSound.beep() }
+            return
+        }
+        // Of a press the host has not seen (the connection was lost under
+        // it) it does not hear the rest either.
+        switch kind {
+        case .down: buttonsDown.insert(button)
+        case .drag: guard buttonsDown.contains(button) else { return }
+        case .up: guard buttonsDown.remove(button) != nil else { return }
+        case .move: break
         }
         lastSentPoint = point
         if button == 0 {
@@ -699,7 +811,7 @@ final class MirrorManager {
             case .move: break
             }
         }
-        session.send(.mouse(MouseEvent(
+        send(.mouse(MouseEvent(
             kind: kind, button: button, x: point.x, y: point.y,
             clickCount: kind == .move ? 0 : event.clickCount, flags: Self.flags(of: event),
             dx: event.deltaX, dy: event.deltaY,
@@ -712,6 +824,8 @@ final class MirrorManager {
     /// A click on a fetched window's red button sends the window back instead
     /// of reaching the host, where it would close the window. Returns true
     /// when the event was used up here. ⌥-click is passed on, and so closes.
+    /// The button of a window that waits closes the window here whatever the
+    /// setting: there is no host to pass the click on to.
     private func closeButtonTook(_ kind: MouseKind, event: NSEvent, pointer: CGPoint) -> Bool {
         func onButton(_ window: MirrorWindow) -> Bool {
             guard let button = window.info.closeButton?.cgRect else { return false }
@@ -721,17 +835,19 @@ final class MirrorManager {
         }
         switch kind {
         case .down:
-            guard Self.closeSendsBack, !event.modifierFlags.contains(.option), event.window is MirrorWindow,
-                  let window = fetchedWindow(under: pointer), onButton(window) else { return false }
-            closePress = window.remoteID
+            closePress = nil
+            guard event.window is MirrorWindow, let window = fetchedWindow(under: pointer), onButton(window),
+                  !takesInput(window) || (Self.closeSendsBack && !event.modifierFlags.contains(.option))
+            else { return false }
+            closePress = window
             return true
         case .drag:
             return closePress != nil
         case .up:
-            guard let id = closePress else { return false }
+            guard let window = closePress else { return false }
             closePress = nil
             // Released elsewhere: changed their mind, as with any button.
-            if let window = windows[id], onButton(window) { onSendBack?(id) }
+            if owns(window), onButton(window) { onSendBack?(window.remoteID) }
             return true
         case .move:
             return false
@@ -763,11 +879,11 @@ final class MirrorManager {
         // sure its pointer is where ours is.
         if point != lastSentPoint {
             lastSentPoint = point
-            session.send(.mouse(MouseEvent(kind: .move, button: 0, x: point.x, y: point.y, clickCount: 0,
-                                           flags: Self.flags(of: event), dx: 0, dy: 0, pressure: 0,
-                                           time: event.timestamp)))
+            send(.mouse(MouseEvent(kind: .move, button: 0, x: point.x, y: point.y, clickCount: 0,
+                                   flags: Self.flags(of: event), dx: 0, dy: 0, pressure: 0,
+                                   time: event.timestamp)))
         }
-        session.send(.raw(RawEvent(data: data, x: point.x, y: point.y, time: event.timestamp)))
+        send(.raw(RawEvent(data: data, x: point.x, y: point.y, time: event.timestamp)))
     }
 
     private static let modifierKeys: [UInt16: NSEvent.ModifierFlags] = [
@@ -786,8 +902,15 @@ final class MirrorManager {
         } else {
             down = event.type == .keyDown
         }
-        if down { keysDown.insert(event.keyCode) } else { keysDown.remove(event.keyCode) }
-        session.send(.key(KeyEvent(
+        // The host let go when the connection went. A held key can still
+        // repeat here after it is back, even one first pressed while away.
+        if down {
+            if event.type == .keyDown, event.isARepeat, !keysDown.contains(event.keyCode) { return }
+            keysDown.insert(event.keyCode)
+        } else {
+            guard keysDown.remove(event.keyCode) != nil else { return }
+        }
+        send(.key(KeyEvent(
             keyCode: event.keyCode, down: down, modifier: event.type == .flagsChanged,
             flags: Self.flags(of: event), isRepeat: event.type == .keyDown && event.isARepeat,
             keyboardType: Int(event.cgEvent?.getIntegerValueField(.keyboardEventKeyboardType) ?? 0),
@@ -807,32 +930,45 @@ final class MirrorManager {
             switch event.type {
             case .keyDown, .keyUp, .flagsChanged:
                 guard self.owns(NSApp.keyWindow) else { return event }
+                guard self.takesInput(NSApp.keyWindow) else { return self.untaken(event) }
                 self.forwardKey(event)
                 return nil
             default:
                 guard self.owns(event.window) else { return event }
+                guard self.takesInput(event.window) else { return nil }
                 self.forwardRaw(event)
                 return nil
             }
         }
     }
 
+    /// A key pressed on a window that waits. It is not lost in silence: with
+    /// the remote app's menus gone from the menu bar it is Paperboat's own
+    /// (⌘Q, ⌘H), and what no menu takes the system answers with its alert
+    /// sound. Until then the sound is made here.
+    private func untaken(_ event: NSEvent) -> NSEvent? {
+        guard event.type == .keyDown, !event.isARepeat else { return nil }
+        guard menus.showing else { return event }
+        NSSound.beep()
+        return nil
+    }
+
     /// Sends the clipboard and the input source to the host if they changed,
     /// but only while one of this Mac's windows has the keyboard: they go to
     /// the Mac of the window in front.
     private func syncKeyboardState() {
-        guard NSApp.isActive, owns(NSApp.keyWindow) else { return }
+        guard NSApp.isActive, owns(NSApp.keyWindow), takesInput(NSApp.keyWindow) else { return }
         let count = Clipboard.changeCount
         if count != clipboardSent {
             clipboardSent = count
             if let content = Clipboard.read(), content.digest != clipboardDigest {
                 clipboardDigest = content.digest
-                session.send(.clipboard(content))
+                send(.clipboard(content))
             }
         }
         if let source = InputSource.currentID, source != inputSourceSent {
             inputSourceSent = source
-            session.send(.inputSource(id: source))
+            send(.inputSource(id: source))
         }
         // Keeps check marks and greyed-out items roughly current, and picks up
         // the new app's menus when the front window changes hands.
@@ -841,6 +977,9 @@ final class MirrorManager {
 
     func receiveClipboard(_ content: ClipboardContent) {
         clipboardDigest = content.digest
+        // Not the name of copied files that are on the pasteboard already.
+        if let session, !CopiedFilesPasteboard.shared.takesText(from: session) { return }
+        defer { if let session { CopiedFilesPasteboard.shared.textArrived(content, from: session) } }
         // Already here (Universal Clipboard can be quicker): writing it again
         // would only make the system pass it around once more.
         guard Clipboard.read()?.digest != content.digest else { return }
@@ -850,14 +989,27 @@ final class MirrorManager {
     }
 
     func windowBecameKey(_ window: MirrorWindow) {
+        // One that waits is seen to when it is back (`cameBack`).
+        guard takesInput(window) else { return }
         syncKeyboardState()
         // A click also raises the window on the host by itself; this covers
         // the ways of switching windows that involve no click (⌘`, Mission
         // Control, the Dock).
-        if window.remoteID != frontID {
-            session.send(.focus(windowID: window.remoteID))
+        if window.remoteID != frontID || focusOwed {
+            focusOwed = false
+            send(.focus(windowID: window.remoteID))
         }
     }
+
+    /// The user sends this window back: it fades once the host has it off
+    /// the stage.
+    func sendsBack(_ id: UInt32) {
+        if windows[id] != nil { sentBack.insert(id) }
+    }
+
+    func dismiss(_ id: UInt32) { dismissed.insert(id) }
+
+    func fetching(_ id: UInt32) { dismissed.remove(id) }
 
     /// Another device fetched this window from the host: it goes from here
     /// at once, without waiting for the next layout to leave it out.
@@ -865,8 +1017,10 @@ final class MirrorManager {
         guard let window = windows[id] else { return }
         window.releaseFloating()
         window.parent?.removeChildWindow(window)
-        window.orderOut(nil)
+        if window.info.layer == 0 { window.leave() } else { window.orderOut(nil) }
         windows[id] = nil
+        let waited = kept.contains(id)
+        kept.remove(id)
         layout.removeAll { $0.id == id }
         minimized.remove(id)
         if frontID == id { frontID = nil }
@@ -877,6 +1031,7 @@ final class MirrorManager {
             hadWindows = false
             onEmpty?()
         }
+        if waited { cameBack() }
     }
 
     // MARK: Inspection (for tests and debugging)
@@ -935,9 +1090,266 @@ final class MirrorManager {
                 "floatsOver": (window?.parent as? MirrorWindow).map { Int($0.remoteID) } ?? 0,
                 "inDock": window?.isMiniaturized ?? false,
                 "pulled": info.pulled ?? false,
+                "waiting": window?.isWaiting ?? false,
                 "closeButton": info.closeButton.map { [$0.x, $0.y, $0.width, $0.height] } ?? [],
             ]
         }
+    }
+}
+
+// MARK: - A lost connection
+
+extension MirrorManager {
+    /// The host has a stage for this Mac.
+    var hasStage: Bool { session != nil }
+    /// Windows are here that are not on the host's stage.
+    var keepsWindows: Bool { !kept.isEmpty }
+    /// Some of them are on the screen, not in the Dock.
+    var isReturning: Bool { kept.isReturning }
+
+    /// The connection is lost, or about to be made anew. The ordinary windows
+    /// stay as they are, and wait. Also when they were still coming back
+    /// from the time before.
+    func hold() {
+        session = nil
+        alongTimer?.invalidate()
+        alongTimer = nil
+        pendingTimer?.invalidate()
+        pending.removeAll()
+        lastGeometry = nil
+        overdue = false
+        orderAsked = nil
+        // The host lets go of every key and button itself when a session ends.
+        keysDown.removeAll()
+        buttonsDown.removeAll()
+        drag = nil
+        lastSentPoint = nil
+        // A send-back that the host has not shown yet still stands.
+        for id in sentBack { letGo(of: id) }
+        sentBack.removeAll()
+        dismissed.removeAll()
+        // The next session has not been told.
+        inputSourceSent = nil
+
+        let shown = layout.filter { $0.layer == 0 }.map(\.id)
+        let docked = minimized.subtracting(shown).sorted()
+        kept.lost((shown + docked).compactMap { id in
+            guard let window = windows[id] else { return nil }
+            // Where it is here: a window being dragged is ahead of the host.
+            let corner = mapping.stage(fromLocal: CGPoint(x: window.frame.minX, y: window.frame.maxY))
+            return KeptWindows.Window(id: id, pid: window.info.pid, frame: CGRect(origin: corner, size: window.frame.size),
+                                      fetched: window.info.pulled == true)
+        })
+        returning = true
+        // Counted from the loss, not from the attempts that follow it.
+        guard waitingTimer == nil else { return }
+        waitingTimer = Timer.scheduledTimer(withTimeInterval: KeptWindows.unseen, repeats: false) { [weak self] _ in
+            self?.waitingTimer = nil
+            self?.showWaiting()
+        }
+    }
+
+    /// The interruption has lasted long enough to be shown.
+    private func showWaiting() {
+        guard kept.isReturning else { return }
+        if session == nil {
+            removeFloating()
+            // The pointer's shape was the remote app's.
+            cursors = CursorStore()
+            cursorChanged()
+        }
+        for window in windows.values where kept.contains(window.remoteID) && !kept.isDocked(window.remoteID) {
+            window.setWaiting(true)
+        }
+        keyWindowChanged()
+    }
+
+    /// Menus and tooltips go with the old session, even if the last
+    /// ordinary window leaves before the wait is long enough to show.
+    private func removeFloating() {
+        for id in Array(windows.keys) where windows[id]?.info.layer ?? 0 > 0 {
+            letGo(of: id)
+        }
+    }
+
+    /// The host is back and says which windows it has. Those that are not
+    /// coming back leave; the others are to be fetched, in this order, each
+    /// with whether it takes the host's keyboard: only the one that has the
+    /// keyboard here, so that coming back by itself disturbs nobody.
+    func listed(_ list: [WindowInfo]) -> (decision: KeptWindows.Decision, keyboard: UInt32?) {
+        let inDock = Set(windows.values.filter(\.isMiniaturized).map(\.remoteID))
+        let decision = kept.listed(list, inDock: inDock)
+        for id in decision.gone + Array(decision.taken.keys) { letGo(of: id) }
+        // In the Dock as one minimized on the host is: in no layout.
+        minimized.formUnion(kept.docked)
+        layout.removeAll { kept.isDocked($0.id) }
+        var keyboard: UInt32?
+        if NSApp.isActive, let key = NSApp.keyWindow as? MirrorWindow, owns(key) {
+            // A sheet has the keyboard for the window it belongs to.
+            let candidates = [key.remoteID, fetchedWindow(for: key)?.remoteID]
+            keyboard = candidates.compactMap { $0 }.first { id in decision.fetch.contains { $0.id == id } }
+        }
+        if !decision.fetch.isEmpty { focusOwed = keyboard == nil }
+        cameBack()
+        return (decision, keyboard)
+    }
+
+    /// The new session's stage is there: the windows that wait are on it, or
+    /// about to be.
+    func resume(session: RemoteSession, stage: StageInfo, screen: NSScreen) {
+        self.session = session
+        mapping = StageMapping(localVisible: screen.visibleFrame, stageVisible: stage.visible.cgRect)
+        scale = stage.scale
+        // Pictures are counted anew, and the last one is of a stage that is gone.
+        shownSeq = 0
+        buffer = nil
+        region = .zero
+        pendingTimer?.invalidate()
+        pending.removeAll()
+        lastGeometry = nil
+        overdue = false
+        hostOrder = []
+        // So are the pointer's shapes.
+        cursors = CursorStore()
+        cursorChanged()
+    }
+
+    /// The host has taken its stage down, for nothing was left on it. What
+    /// is in the Dock here and was not fetched again stays there. False when
+    /// that is nothing.
+    func stageClosed() -> Bool {
+        guard keepsWindows else { return false }
+        session = nil
+        keysDown.removeAll()
+        buttonsDown.removeAll()
+        drag = nil
+        lastSentPoint = nil
+        inputSourceSent = nil
+        pendingTimer?.invalidate()
+        pending.removeAll()
+        lastGeometry = nil
+        alongTimer?.invalidate()
+        alongTimer = nil
+        for id in Array(windows.keys) where !kept.contains(id) { letGo(of: id) }
+        return keepsWindows
+    }
+
+    /// The host's answer to a fetch. False when it is not about a window that waited.
+    func answered(_ id: UInt32, ok: Bool) -> Bool {
+        guard kept.answered(id, ok: ok) else { return false }
+        if ok {
+            // The layout with it in may have come before the answer.
+            if overdue { applyAgain() }
+        } else {
+            letGo(of: id)
+            cameBack()
+        }
+        return true
+    }
+
+    /// Whether the window waits: sending it back means closing it here.
+    func waits(_ id: UInt32) -> Bool { kept.contains(id) }
+
+    /// Whether the host has been asked for it and has not answered.
+    func isAsked(_ id: UInt32) -> Bool { kept.isAsked(id) }
+
+    /// The host has had time enough: what is not here by now leaves.
+    func giveUpReturning(cancel: (UInt32, Bool) -> Void = { _, _ in }) -> [UInt32] {
+        let before = kept
+        let left = kept.giveUp()
+        for id in left {
+            if before.isAsked(id) || before.isComing(id) { cancel(id, before.isAsked(id)) }
+            letGo(of: id)
+        }
+        if !left.isEmpty { cameBack() }
+        return left
+    }
+
+    /// A window that waited has its picture again, or has left.
+    private func cameBack() {
+        guard returning else { return }
+        if !kept.onlyAlongLeft {
+            alongTimer?.invalidate()
+            alongTimer = nil
+        }
+        if !kept.isReturning {
+            returning = false
+            waitingTimer?.invalidate()
+            waitingTimer = nil
+            if session == nil { removeFloating() }
+            settleOrder()
+        } else if kept.onlyAlongLeft, alongTimer == nil {
+            alongTimer = Timer.scheduledTimer(withTimeInterval: KeptWindows.toComeAlong, repeats: false) { [weak self] _ in
+                self?.alongTimer = nil
+                guard let self, self.session != nil, self.kept.onlyAlongLeft else { return }
+                _ = self.giveUpReturning()
+            }
+        }
+        // Not in the middle of a layout. The window with the keyboard may be
+        // the one that is back: its app's menus, the clipboard and the input
+        // source go with it.
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.session != nil else { return }
+            self.keyWindowChanged()
+            if NSApp.isActive, let key = NSApp.keyWindow as? MirrorWindow, self.owns(key) { self.windowBecameKey(key) }
+        }
+    }
+
+    /// All are back. If the host has them in another order (someone used it
+    /// meanwhile), it is asked for the one here while the user works in one
+    /// of them; otherwise the host's is taken.
+    private func settleOrder() {
+        guard session != nil else { return }
+        let here = layout.filter { $0.layer == 0 && hostOrder.contains($0.id) }.map(\.id)
+        guard here != hostOrder else { return }
+        if NSApp.isActive, owns(NSApp.keyWindow) {
+            for id in here.reversed() { send(.focus(windowID: id)) }
+            orderAsked = (here, uptime() + 1.5)
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + (orderAsked == nil ? 0 : 1.6)) { [weak self] in self?.applyAgain() }
+    }
+
+    /// Whether the order of the windows here stands, whatever the host's is.
+    private func orderStands() -> Bool {
+        if let asked = orderAsked, uptime() > asked.until || hostOrder.filter({ asked.ids.contains($0) }) == asked.ids {
+            orderAsked = nil
+        }
+        return returning || orderAsked != nil
+    }
+
+    /// The host's layout, with the windows that wait at the places they had.
+    private func merged(_ incoming: [StageWindow]) -> [StageWindow] {
+        let onStage = Dictionary(incoming.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let waiting = Set(windows.keys.filter { kept.contains($0) && !kept.isDocked($0) })
+        return KeptWindows.order(before: layout.map(\.id), onStage: incoming.map(\.id), waiting: waiting).compactMap { id in
+            waiting.contains(id) ? windows[id]?.info : onStage[id]
+        }
+    }
+
+    private func applyAgain() {
+        guard session != nil, let lastGeometry else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        apply(lastGeometry)
+        refreshContents()
+        CATransaction.commit()
+    }
+
+    /// The user took a window out of the Dock that has not been fetched since
+    /// the connection was lost.
+    private func keptWindowLeftDock(_ window: MirrorWindow) {
+        let id = window.remoteID
+        minimized.remove(id)
+        if !layout.contains(where: { $0.id == id }) { layout.insert(window.info, at: 0) }
+        reportApps()
+        // With the connection away it waits like the others.
+        guard let again = kept.leftDock(id) else { return }
+        alongTimer?.invalidate()
+        alongTimer = nil
+        returning = true
+        window.setWaiting(true)
+        handle.follow(handleOwner())
+        onFetch?(again, true)
     }
 }
 
@@ -947,7 +1359,7 @@ extension MirrorManager {
     /// What a drag of files over a fetched window may do: copy them to the
     /// host, for a host that takes files.
     func dropOperation(_ info: NSDraggingInfo) -> NSDragOperation {
-        guard session.takesFiles else { return [] }
+        guard session?.takesFiles == true, takesInput(info.draggingDestinationWindow) else { return [] }
         let pasteboard = info.draggingPasteboard
         let files = pasteboard.canReadObject(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true])
         let promised = pasteboard.canReadObject(forClasses: [NSFilePromiseReceiver.self], options: nil)
@@ -958,7 +1370,7 @@ extension MirrorManager {
     /// on the same spot there. Files an app only promises (Photos, Mail) are
     /// written to a folder of Paperboat's first.
     func performDrop(_ info: NSDraggingInfo) -> Bool {
-        guard session.takesFiles, let window = info.draggingDestinationWindow else { return false }
+        guard let session, session.takesFiles, let window = info.draggingDestinationWindow, takesInput(window) else { return false }
         let point = mapping.stage(fromLocal: window.convertPoint(toScreen: info.draggingLocation))
         let pasteboard = info.draggingPasteboard
         let urls = pasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
@@ -988,10 +1400,18 @@ extension MirrorManager {
                 group.leave()
             }
         }
-        group.notify(queue: .main) { [weak self] in
+        group.notify(queue: .main) { [weak self, weak session, weak window] in
+            // The promised files can take longer than the connection. Their
+            // drop point belongs to the stage the user dropped them on.
+            guard let self, let session, self.session === session, let window, self.takesInput(window) else {
+                try? FileManager.default.removeItem(at: folder)
+                self?.onDropNotice?(DropCopy.failed)
+                return
+            }
             let files = received.filter { (try? $0.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true }
-            guard let self, !files.isEmpty else {
-                self?.onDropNotice?(received.isEmpty ? DropCopy.failed : DropCopy.folders)
+            guard !files.isEmpty else {
+                try? FileManager.default.removeItem(at: folder)
+                self.onDropNotice?(received.isEmpty ? DropCopy.failed : DropCopy.folders)
                 return
             }
             self.sendFiles(files, at: point) { try? FileManager.default.removeItem(at: folder) }
@@ -1016,7 +1436,7 @@ extension MirrorManager {
             progress.publish()
             return progress
         }
-        let id = session.sendFiles(files.map { RemoteSession.OutgoingFile(url: $0) }, at: point, progress: { share in
+        let id = session?.sendFiles(files.map { RemoteSession.OutgoingFile(url: $0) }, at: point, progress: { share in
             for progress in progresses { progress.completedUnitCount = Int64(share * 1000) }
         }, sent: { [weak self] ok in
             for progress in progresses { progress.unpublish() }

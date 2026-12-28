@@ -21,7 +21,7 @@ import ScreenCaptureKit
 /// needs a Core Audio process tap, which this does not do.
 final class AudioCapture: NSObject, SCStreamOutput, SCStreamDelegate {
     private let displayID: CGDirectDisplayID
-    private let connection: PaperboatConnection
+    private let sender: SoundSender
     private let queue = DispatchQueue(label: "paperboat.audio", qos: .userInteractive)
     /// Asks Core Audio which processes play. The audio server can keep a call
     /// waiting, and `queue` carries the sound itself.
@@ -42,7 +42,6 @@ final class AudioCapture: NSObject, SCStreamOutput, SCStreamDelegate {
     private var stopped = false
     /// Waiting for `stop` to be over.
     private var stopWaiters: [() -> Void] = []
-    private var seq: UInt32 = 0
     private var formatReported = false
     /// How long the sound has been pure silence, in seconds.
     private var silence = 0.0
@@ -60,23 +59,15 @@ final class AudioCapture: NSObject, SCStreamOutput, SCStreamDelegate {
     /// nothing.
     private static let silenceSent = 0.3
 
-    /// Sound is dropped rather than queued once this much waits to be sent:
-    /// late sound is worth nothing, and it must not hold up the picture.
-    private static let backlogLimit = 1_000_000
-
     /// `stop` gives up waiting for ScreenCaptureKit after this long.
     private static let stopWait = 2.0
 
-    private var stats = Stats()
-    private struct Stats {
-        var sent = 0, dropped = 0
-        var seconds = 0.0
-        var since = uptime()
-    }
+    /// When `report` last ran.
+    private var reported = uptime()
 
     init(displayID: CGDirectDisplayID, connection: PaperboatConnection) {
         self.displayID = displayID
-        self.connection = connection
+        sender = SoundSender(name: "audio", connection: connection)
     }
 
     /// Capture the sound of these processes' apps while they play. None
@@ -222,6 +213,7 @@ final class AudioCapture: NSObject, SCStreamOutput, SCStreamDelegate {
         guard let stream else { return finished(target) }
         self.stream = nil
         report()
+        sender.pause()
         Log.info("audio: stopped")
         stream.stopCapture { _ in
             self.queue.async { self.finished(target) }
@@ -231,12 +223,11 @@ final class AudioCapture: NSObject, SCStreamOutput, SCStreamDelegate {
     private func apply(_ target: Set<pid_t>, content: SCShareableContent?, error: Error?) {
         // What is wanted changed while the list was fetched: go for that.
         guard target == self.target else {
-            busy = false
-            return reconcile()
+            return finished(applied)
         }
         guard let display = content?.displays.first(where: { $0.displayID == displayID }) else {
             Log.error("audio: the stage is not listed\(error.map { " (\($0))" } ?? "")")
-            return finished(target)
+            return shutDown(target)
         }
         let apps = content?.applications.filter { target.contains($0.processID) } ?? []
         guard !apps.isEmpty else {
@@ -250,9 +241,10 @@ final class AudioCapture: NSObject, SCStreamOutput, SCStreamDelegate {
                 self.queue.async {
                     if let error {
                         Log.error("audio: could not switch to \(names): \(error)")
-                    } else {
-                        Log.info("audio: now from \(names)")
+                        // Not on with an app that has left: a new stream.
+                        return self.shutDown([])
                     }
+                    Log.info("audio: now from \(names)")
                     self.finished(target)
                 }
             }
@@ -281,7 +273,7 @@ final class AudioCapture: NSObject, SCStreamOutput, SCStreamDelegate {
                     Log.error("audio: did not start: \(error)")
                 } else {
                     self.stream = stream
-                    self.stats = Stats()
+                    self.reported = uptime()
                     Log.info("audio: capturing \(names)")
                 }
                 self.finished(target)
@@ -290,6 +282,8 @@ final class AudioCapture: NSObject, SCStreamOutput, SCStreamDelegate {
     }
 
     func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer, of type: SCStreamOutputType) {
+        // An app that has just left is heard for the tenth of a second the
+        // switch takes: silence for it would be a gap in the others' sound.
         guard type == .audio, stream === self.stream, sampleBuffer.isValid else { return }
         guard let format = sampleBuffer.formatDescription?.audioStreamBasicDescription,
               format.mFormatID == kAudioFormatLinearPCM, format.mFormatFlags & kAudioFormatFlagIsFloat != 0,
@@ -311,26 +305,16 @@ final class AudioCapture: NSObject, SCStreamOutput, SCStreamDelegate {
         guard let samples, !samples.isEmpty else { return }
 
         let now = uptime()
-        if now - stats.since >= 5 { report() }
+        if now - reported >= 5 { report() }
         if samples.allSatisfy({ $0 == 0 }) {
             silence += Double(PCM.frames(inS16: samples, channels: channels)) / format.mSampleRate
-            guard silence <= Self.silenceSent else { return }
+            guard silence <= Self.silenceSent else { return sender.pause() }
         } else {
             silence = 0
         }
-        seq &+= 1
-        guard connection.pendingBytes < Self.backlogLimit else {
-            stats.dropped += 1
-            return
-        }
         let time = sampleBuffer.presentationTimeStamp
         let captured = time.isNumeric ? max(time.seconds, 0) : now
-        let header = AudioFrameHeader(seq: seq, captureTime: UInt64(captured * 1e9),
-                                      sampleRate: UInt32(format.mSampleRate), channels: UInt8(clamping: channels),
-                                      codec: .pcm16)
-        connection.send(.audio, header.encoded(with: samples))
-        stats.sent += 1
-        stats.seconds += Double(PCM.frames(inS16: samples, channels: channels)) / format.mSampleRate
+        sender.send(samples, channels: channels, sampleRate: format.mSampleRate, captured: captured)
     }
 
     func stream(_ stream: SCStream, didStopWithError error: Error) {
@@ -338,16 +322,18 @@ final class AudioCapture: NSObject, SCStreamOutput, SCStreamDelegate {
         queue.async {
             guard stream === self.stream else { return }
             self.stream = nil
+            self.sender.pause()
             // Started again when the apps, or whether they play, change.
             self.applied = []
         }
     }
 
     private func report() {
-        if stats.sent > 0 || stats.dropped > 0 {
+        reported = uptime()
+        sender.takeStats { stats in
+            guard stats.sent > 0 || stats.dropped > 0 else { return }
             Log.info(String(format: "audio: %.1f s of sound in %d frames sent, %d dropped for backlog",
                             stats.seconds, stats.sent, stats.dropped))
         }
-        stats = Stats()
     }
 }

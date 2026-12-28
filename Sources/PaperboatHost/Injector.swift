@@ -67,6 +67,20 @@ final class Injector {
         return max(pressNumber, counted) + 1
     }
 
+    /// A release comes no sooner than this after its press. With both at once
+    /// the click arrives, but one in three does not bring its app to the front
+    /// (11 of 17 did on macOS 27.2, 48 of 48 with this), and
+    /// what is typed next goes to the app that stayed there.
+    private static let shortestPress = 0.03
+    private var pressedAt = -Double.infinity
+
+    /// Before a release is posted. A tap is one message, and the network can
+    /// bring a mouse's press and release together.
+    private func holdPress() {
+        let left = pressedAt + Self.shortestPress - uptime()
+        if left > 0 { Thread.sleep(forTimeInterval: left) }
+    }
+
     /// Call before anything that moves the pointer.
     private func rememberPointer() {
         if pointerBefore == nil {
@@ -100,6 +114,7 @@ final class Injector {
             return
         }
         rememberPointer()
+        if e.kind == .up { holdPress() }
         pointerAt = global
         let type: CGEventType
         switch (e.kind, e.button) {
@@ -146,7 +161,9 @@ final class Injector {
         event.postAsPaperboat()
 
         switch e.kind {
-        case .down: buttonsDown.insert(e.button)
+        case .down:
+            buttonsDown.insert(e.button)
+            pressedAt = uptime()
         case .up: buttonsDown.remove(e.button)
         default: break
         }
@@ -270,16 +287,19 @@ final class Injector {
         movePointer(to: point, time: time)
         let right = e.button == 1
         for type in right ? [CGEventType.rightMouseDown, .rightMouseUp] : [.leftMouseDown, .leftMouseUp] {
+            let press = type == .leftMouseDown || type == .rightMouseDown
+            if !press { holdPress() }
             guard let event = CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: point,
                                       mouseButton: right ? .right : .left) else { continue }
             event.flags = CGEventFlags(rawValue: e.flags)
             event.setIntegerValueField(.mouseEventClickState, value: Int64(e.clickCount))
             event.setIntegerValueField(.mouseEventButtonNumber, value: Int64(e.button))
-            if type == .leftMouseDown || type == .rightMouseDown {
-                event.setDoubleValueField(.mouseEventPressure, value: 1)
-            }
-            event.timestamp = time
+            if press { event.setDoubleValueField(.mouseEventPressure, value: 1) }
+            // The release's own time is this Mac's, not the client's: `timestamp`
+            // would take it for the client's clock.
+            event.timestamp = press ? time : max(time, CGEventTimestamp(uptime() * 1e9))
             event.postAsPaperboat()
+            if press { pressedAt = uptime() }
         }
     }
 

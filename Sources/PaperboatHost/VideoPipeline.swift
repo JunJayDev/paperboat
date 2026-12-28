@@ -17,6 +17,7 @@ final class VideoPipeline {
     private var capture: Capture?
     private var encoder: Encoder?
     private var encoderSize = (width: 0, height: 0)
+    private var encoderRetry = EncoderRetry()
     private let cropper = PixelCropper()
     private var policy: RegionPolicy
     private var timer: DispatchSourceTimer?
@@ -45,48 +46,32 @@ final class VideoPipeline {
     private var movedSince: Double?
     /// Says where a window that is being moved is in a picture.
     private var matcher = LayoutMatcher()
-    /// Extra passes over an unchanged picture still owed. The encoder spends
-    /// its budget on motion first; once the stage is still, a few more passes
-    /// over the same picture bring it up to full sharpness.
-    private var refinesLeft = 0
-
-    private static let refinePasses = 4
+    /// Extra passes over an unchanged picture, until it is sharp.
+    private var refinement = Refinement()
 
     /// The bit rate the link carries, found by watching how pictures get
     /// through.
     private var rate: RateControl
     /// The highest rate the encoder is ever given, and the client's caps.
     private let topRate: Int
+    private let overTunnel: Bool
+    private var linkNoted = uptime()
     private var limits = VideoLimits()
     private var slowLink: SlowLink?
-    private var rateChecked = uptime()
-    private var bytesSinceCheck = 0
-    private var stalledSinceCheck = 0
-    /// How long pictures took from the encoder to the client's screen by the
-    /// client's last report, the shortest that ever was, and when the last
-    /// report came.
-    private var clientDelay = 0.0
-    private var shortestDelay = Double.infinity
-    private var clientDelayAt = -Double.infinity
-    /// How old the pictures sent since that report were when they left the
-    /// encoder: time spent on this Mac, which no bit rate changes.
+    /// Whether the link keeps up, by the client's receipts or its reports.
+    private var link: LinkWatch
+    /// How old the pictures sent since the client's last report were when
+    /// they left the encoder: time spent on this Mac, which no bit rate
+    /// changes.
     private var ownDelaySum = 0.0
     private var ownDelayCount = 0
-    /// What was waiting, and how late the client was, at the last check.
-    private var pendingBefore = 0
-    private var clientDelayBefore = 0.0
-    /// Bits per second the link has been taking, smoothed.
-    private var delivery = 0.0
-    /// Pictures arriving this much later than they can is the link backing up
-    /// somewhere this end cannot see.
-    private static let lateness = 0.15
 
     private var stats = Stats()
     private struct Stats {
         var captured = 0, encoded = 0, stalled = 0, refined = 0, dropped = 0
         /// Pictures that had a window elsewhere than the list of windows.
         var behind = 0
-        var bytes = 0
+        var bytes = 0, refinedBytes = 0
         var encodeSeconds = 0.0
         /// From the moment the stage showed a picture to its arrival here,
         /// and from there to the encoder.
@@ -101,9 +86,18 @@ final class VideoPipeline {
         self.content = content
         self.connection = connection
         self.fps = fps
-        self.rate = RateControl(ceiling: bitrate, floor: 1_500_000, now: uptime(),
-                                overTunnel: TailscaleAddress.contains(connection.nw.endpoint))
+        // What the link to this device carried the last time, if that is not
+        // long ago, is a better start than a guess.
+        let overTunnel = TailscaleAddress.contains(connection.nw.endpoint)
+        let known = SlowLink.commandLineRate == nil
+            ? connection.device.flatMap { LinkMemory.shared.record(device: $0, overTunnel: overTunnel) } : nil
+        let start = known?.start(overTunnel: overTunnel, usual: overTunnel ? RateControl.tunnelStart : bitrate,
+                                 at: Date().timeIntervalSince1970)
+        if let start { Log.info("video: starting at \(start / 1000) kbit/s, by what this link carried before") }
+        self.overTunnel = overTunnel
+        self.rate = RateControl(ceiling: bitrate, floor: 1_500_000, now: uptime(), overTunnel: overTunnel, start: start)
         self.topRate = bitrate
+        self.link = LinkWatch(sentBefore: connection.videoBytesSent, now: uptime())
         self.policy = RegionPolicy(stageWidth: stage.pixelWidth, stageHeight: stage.pixelHeight)
     }
 
@@ -116,6 +110,7 @@ final class VideoPipeline {
             let layout = self.director?.stageLayout()
             let arrived = uptime()
             self.queue.async {
+                guard self.capture != nil else { return }
                 self.stats.captured += 1
                 self.stats.captureSeconds += max(0, arrived - Double(time) / 1e9)
                 self.latest = Picture(buffer: buffer, captureTime: time,
@@ -144,16 +139,20 @@ final class VideoPipeline {
         }
         capture.start { [weak self] error in
             guard let self else { return }
-            if error == nil {
-                self.queue.async { self.startTimer() }
+            self.queue.async {
+                guard self.capture != nil else { return }
+                if error == nil { self.startTimer() }
+                completion(error)
             }
-            completion(error)
         }
     }
 
+    /// Main queue. The next display can start as soon as this returns: its
+    /// first picture must follow our last, and it starts at the rate we learnt.
     func stop() {
-        EncoderShare.shared.forget(self)
-        queue.async {
+        queue.sync {
+            EncoderShare.shared.forget(self)
+            self.noteLink(uptime())
             self.timer?.cancel()
             self.timer = nil
             self.capture?.stop()
@@ -177,7 +176,6 @@ final class VideoPipeline {
     func requestKeyframe() {
         queue.async {
             self.wantKeyframe = true
-            self.encoder?.resendFormat()
             if self.latest != nil {
                 self.dirty = true
                 self.pump()
@@ -221,60 +219,66 @@ final class VideoPipeline {
             let own = self.ownDelayCount > 0 ? self.ownDelaySum / Double(self.ownDelayCount) : 0
             self.ownDelaySum = 0
             self.ownDelayCount = 0
-            self.clientDelay = max(0, seconds - own)
-            self.shortestDelay = min(self.shortestDelay, self.clientDelay)
-            self.clientDelayAt = uptime()
+            self.link.clientDelay(max(0, seconds - own), rate: self.rate, now: uptime())
         }
     }
 
-    /// Bytes on their way that the link has not taken yet.
+    /// The client says how many bytes of pictures have reached it on this
+    /// connection (compare `PaperboatConnection.videoBytesSent`).
+    func clientReceived(_ bytes: Int) {
+        let now = uptime()
+        queue.async { self.link.received(bytes, now: now) }
+    }
+
+    /// Bytes the network stack has not taken yet.
     private var pending: Int { connection.pendingBytes + (slowLink?.pendingBytes ?? 0) }
+
+    /// Bytes that wait for the link, as far as this end can tell.
+    private var waiting: Int { link.waiting(pending: pending, target: rate.target, now: uptime()) }
 
     private func send(_ kind: FrameKind, _ payload: Data) {
         if let slowLink { slowLink.send(kind, payload) } else { connection.send(kind, payload) }
+        if kind == .video {
+            link.sent(total: connection.videoBytesSent + (slowLink?.pendingVideoBytes ?? 0), now: uptime())
+        }
     }
 
-    /// Twice a second: is the link keeping up, and what rate follows.
+    /// A few times a second: is the link keeping up, and what rate follows.
     private func checkRate(_ now: Double) {
-        let span = now - rateChecked
-        guard span >= 0.5 else { return }
-        // Pictures waiting, or arriving late, mean the link is not keeping up
-        // only while it is not getting better. Right after a cut both are
-        // still there, on their way out; cutting again for them would end at
-        // the lowest rate every time.
-        let waiting = pending
-        let backedUp = waiting > rate.backlogLimit / 2 && Double(waiting) > Double(pendingBefore) * 0.9
-        // Consume each client sample once. A single spike can otherwise
-        // cause repeated cuts, even after motion has stopped.
-        let late = clientDelayAt > rateChecked && clientDelay - shortestDelay > Self.lateness
-            && clientDelay > clientDelayBefore - 0.02
-        let congested = backedUp || late
-        // What the link took: what was handed over, less what piled up.
-        let taken = Double(max(0, bytesSinceCheck - (waiting - pendingBefore))) * 8 / span
-        delivery = delivery == 0 ? taken : delivery * 0.5 + taken * 0.5
-        pendingBefore = waiting
-        clientDelayBefore = clientDelay
+        let picturesWaiting = connection.pendingVideoBytes + (slowLink?.pendingVideoBytes ?? 0)
+        guard let verdict = link.check(pending: picturesWaiting, rate: rate, now: now) else { return }
         let before = rate.target
-        let target = rate.update(congested: congested,
-                                 delivered: !congested && bytesSinceCheck == 0 ? 0 : Int(delivery), now: now)
-        rateChecked = now
-        bytesSinceCheck = 0
-        stalledSinceCheck = 0
+        let target = rate.update(congested: verdict.congested, delivered: verdict.delivered, now: now)
         guard target != before else { return }
         encoder?.setBitrate(target)
-        Log.info(String(format: "video: the link %@; now %.1f Mbit/s%@",
-                        target < before ? "is not keeping up" : "has room",
-                        Double(target) / 1e6, frameRateLimit.map { ", at most \($0) pictures a second" } ?? ""))
+        let pictures = frameRateLimit.map { ", at most \($0) pictures a second" } ?? ""
+        let source = link.byReceipts(now: now) ? "receipts" : "the backlog and the client's delay"
+        Log.info(String(format: "video: the link %@; now %.1f Mbit/s%@ (it took %.1f Mbit/s, %d KB waiting, by %@)",
+                        target < before ? "is not keeping up" : "has room", Double(target) / 1e6, pictures,
+                        Double(verdict.delivered) / 1e6, waiting / 1000, source))
+    }
+
+    /// Remembers what the link has proved to carry, for the next time.
+    private func noteLink(_ now: Double) {
+        let news = rate.proven > 0 && rate.provenAt > linkNoted
+        linkNoted = now
+        guard news, let device = connection.device, SlowLink.commandLineRate == nil else { return }
+        let time = Date().timeIntervalSince1970 - (now - rate.provenAt)
+        LinkMemory.shared.note(LinkRecord(rate: rate.proven, full: rate.full, time: time),
+                               reached: rate.target, device: device, overTunnel: overTunnel)
     }
 
     private func tick() {
+        guard capture != nil else { return }
         let now = uptime()
         checkRate(now)
         if dirty {
             pump()
-        } else if let latest, inFlight == 0, refinesLeft > 0, now - lastSubmit > 0.12,
-                  pending < rate.backlogLimit {
-            refinesLeft -= 1
+        } else if let latest, inFlight == 0, refinement.wanted, now - lastSubmit > 0.12,
+                  waiting < rate.backlogLimit / 4 {
+            // Only once the link is about free again, so that a new picture
+            // does not stand in line behind this one.
+            refinement.pass()
             stats.refined += 1
             submit(latest, refining: true)
         } else if let director, now - lastLayoutCheck > 0.05 {
@@ -310,6 +314,8 @@ final class VideoPipeline {
             }
         }
         if now - stats.since >= 5 { report(now) }
+        // Not only at the end, which a Mac that goes to sleep never sees.
+        if now - linkNoted >= 60 { noteLink(now) }
     }
 
     /// The same windows at the same places: what differs is a title or the like.
@@ -341,17 +347,16 @@ final class VideoPipeline {
         // return until the first is done, which holds up the sending of
         // that one too. The picture to encode next is the newest there is
         // at the moment the encoder is free.
-        guard dirty, let latest, inFlight == 0 else { return }
+        guard dirty, let latest, inFlight == 0, uptime() >= encoderRetry.notBefore else { return }
         if let limit = frameRateLimit, uptime() - lastSubmit < 1 / Double(limit) - 0.002 { return }
         // Never queue pictures faster than the link carries them: skipping
         // here costs frame rate, queueing would cost delay.
-        guard rate.canSubmit(pending: pending, awaitingFirstPicture: firstPicturePending) else {
+        guard rate.canSubmit(pending: waiting, awaitingFirstPicture: firstPicturePending) else {
             stats.stalled += 1
-            stalledSinceCheck += 1
             return
         }
         dirty = false
-        refinesLeft = Self.refinePasses
+        refinement.newPicture()
         submit(latest)
     }
 
@@ -392,6 +397,7 @@ final class VideoPipeline {
             encoder?.finish()
             encoder = Encoder(width: region.width, height: region.height, fps: expectedFPS, bitrate: rate.target)
             encoderSize = (region.width, region.height)
+            if encoder == nil { return replaceEncoder() }
         } else {
             encoder?.setFrameRate(expectedFPS)
         }
@@ -399,6 +405,9 @@ final class VideoPipeline {
 
         let keyframe = wantKeyframe
         wantKeyframe = false
+        // The last picture's callback uses the remembered format too. Only
+        // here, with nothing in flight, is it ours to change.
+        if keyframe { encoder.resendFormat() }
         inFlight += 1
         let started = uptime()
         lastSubmit = started
@@ -413,6 +422,7 @@ final class VideoPipeline {
             let finished = uptime()
             guard let self else { return }
             self.queue.async {
+                guard self.capture != nil else { return }
                 self.inFlight -= 1
                 switch outcome {
                 case .picture(let output):
@@ -430,7 +440,10 @@ final class VideoPipeline {
                     self.send(.video, header.encoded(with: output.picture))
                     self.stats.encoded += 1
                     self.stats.bytes += output.picture.count
-                    self.bytesSinceCheck += output.picture.count
+                    if refining {
+                        self.stats.refinedBytes += output.picture.count
+                        self.refinement.passed(bytes: output.picture.count, pixels: region.area)
+                    }
                     self.stats.encodeSeconds += finished - started
                     self.ownDelaySum += max(0, finished - Double(captureTime) / 1e9)
                     self.ownDelayCount += 1
@@ -443,11 +456,27 @@ final class VideoPipeline {
                     if keyframe { self.wantKeyframe = true }
                     if !refining { self.dirty = true }
                 case .failed:
-                    if keyframe { self.wantKeyframe = true }
+                    self.replaceEncoder()
                 }
                 self.pump()
             }
         }
+    }
+
+    /// The encoder failed, and one that has failed usually fails from then
+    /// on: the next picture gets a new one, at once or after a while if this
+    /// happens again and again. The new one knows nothing of the pictures the
+    /// client has, so it starts with one that needs none.
+    private func replaceEncoder() {
+        // Stopped meanwhile: the encoder went with the rest.
+        guard latest != nil else { return }
+        let now = uptime()
+        encoderRetry.failed(now: now)
+        Log.error(String(format: "video: the encoder failed (%d in a row); a new one in %.2f s",
+                         encoderRetry.failures, encoderRetry.notBefore - now))
+        encoder = nil
+        wantKeyframe = true
+        dirty = true
     }
 
     private func report(_ now: Double) {
@@ -457,10 +486,10 @@ final class VideoPipeline {
             let capture = stats.captured > 0 ? stats.captureSeconds / Double(stats.captured) * 1000 : 0
             let fresh = stats.encoded + stats.dropped - stats.refined
             let wait = fresh > 0 ? stats.waitSeconds / Double(fresh) * 1000 : 0
-            Log.info(String(format: "video: %.0f fps captured, %.0f sent (%d refine), %d left out by the encoder, %d skipped for backlog, %dx%d, capture %.1f ms, to the encoder %.1f ms, encode %.1f ms, %.1f Mbit/s, backlog %d KB",
+            Log.info(String(format: "video: %.0f fps captured, %.0f sent (%d refine, %d KB), %d left out by the encoder, %d skipped for backlog, %dx%d, capture %.1f ms, to the encoder %.1f ms, encode %.1f ms, %.1f Mbit/s, backlog %d KB",
                             Double(stats.captured) / span, Double(stats.encoded) / span, stats.refined,
-                            stats.dropped, stats.stalled, encoderSize.width, encoderSize.height, capture, wait, ms,
-                            Double(stats.bytes) * 8 / span / 1e6, pending / 1000))
+                            stats.refinedBytes / 1000, stats.dropped, stats.stalled, encoderSize.width, encoderSize.height, capture, wait, ms,
+                            Double(stats.bytes) * 8 / span / 1e6, waiting / 1000))
         }
         if stats.behind > 0 {
             Log.info("video: \(stats.behind) of \(stats.captured) pictures had a window a step behind the list of windows; sent as the picture had it")

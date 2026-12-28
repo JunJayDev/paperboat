@@ -6,7 +6,13 @@ import PaperboatKit
 final class WindowDirector {
     private let stage: Stage
     /// Where each pulled window was before it was moved to the stage.
+    /// `HomeKeeper` has the same on disk, for a host started after this one
+    /// was killed.
     private var home: [CGWindowID: (pid: pid_t, frame: CGRect)] = [:]
+    /// Tells this stage's windows from another's there.
+    private let owner = UUID()
+    /// The sizes `HomeKeeper` was last told, and when.
+    private var sizesTold: (sizes: [CGWindowID: CGSize], time: Double) = ([:], -.infinity)
     /// Each pulled window's close button, measured from its top-left corner.
     private var closeButtons: [CGWindowID: CGRect] = [:]
     private let lock = NSLock()
@@ -49,6 +55,11 @@ final class WindowDirector {
     /// global coordinates: where it last asked for its window to be. Nil for
     /// a client that sees the whole stage.
     private var lookedAt: CGRect?
+    /// The client is a Mac, whose screen the stage was made for. It names a
+    /// window's place too, when it takes one over at the screen's edge or
+    /// fetches it again after a lost connection, and is not looking at that
+    /// part alone: what its apps open by themselves stays where they put it.
+    private let wholeInSight: Bool
     /// Windows that opened by themselves and have been brought into that
     /// part of the stage, or found to be there already.
     private var arranged: Set<CGWindowID> = []
@@ -69,8 +80,9 @@ final class WindowDirector {
     /// `windowsBefore`: every window as it was just before the stage was
     /// made, on screen or not (a hidden app's, a minimized one, another
     /// Space's), since any of them may come back to the stage later.
-    init(stage: Stage, windowsBefore: [ServerWindow] = []) {
+    init(stage: Stage, windowsBefore: [ServerWindow] = [], wholeInSight: Bool = false) {
         self.stage = stage
+        self.wholeInSight = wholeInSight
         before = Dictionary(windowsBefore.filter { $0.layer == 0 }.map { ($0.id, ($0.pid, $0.bounds)) },
                             uniquingKeysWith: { first, _ in first })
     }
@@ -222,6 +234,7 @@ final class WindowDirector {
     private static let answers = AppAnswers<[AXWindow.Facts]> { work in answerQueue.async(execute: work) }
     private static let answerQueue = DispatchQueue(label: "paperboat.catalog", qos: .userInitiated, attributes: .concurrent)
     private static let slowApps = SlowApps()
+    private static let listIcons = ListIcons()
 
     /// Says in the log which app is slow to list its windows: once, until it
     /// has been quick again.
@@ -292,11 +305,11 @@ final class WindowDirector {
         }
         for (app, list) in zip(apps, found) where !list.isEmpty {
             windows += list
-            let pid = app.processIdentifier
-            if let png = Self.iconPNG(app.icon, side: iconSide) {
-                icons.append(AppIcon(pid: pid, png: png))
+            if let png = listIcons.png(of: app, side: iconSide) {
+                icons.append(AppIcon(pid: app.processIdentifier, png: png))
             }
         }
+        listIcons.keep(apps)
         return (windows, icons)
     }
 
@@ -372,7 +385,7 @@ final class WindowDirector {
         if window.isFullScreen { throw PullError.fullScreen }
         if let app = NSRunningApplication(processIdentifier: window.pid), app.isHidden {
             app.unhide()
-            Thread.sleep(forTimeInterval: 0.3)
+            waitUntilShown(id)
         }
         if window.isMinimized {
             window.setMinimized(false)
@@ -383,7 +396,8 @@ final class WindowDirector {
         // The system may have moved it to the stage already, when the stage
         // appeared (see `before`): home is where it was before that.
         if let was = before[id] { frame = was.frame }
-        if home[id] == nil { home[id] = (window.pid, homeFrame ?? frame) }
+        let goesTo = home[id]?.frame ?? homeFrame ?? frame
+        if home[id] == nil { home[id] = (window.pid, goesTo) }
         arranged.insert(id)
         absent[id] = nil
         placing.insert(id)
@@ -403,17 +417,46 @@ final class WindowDirector {
             target = CGRect(x: area.midX - size.width / 2, y: area.midY - size.height / 2,
                             width: size.width, height: size.height).integral
         }
+        HomeKeeper.shared.hold(id, pid: window.pid, home: goesTo, size: target.size, by: owner)
+        stage.opening?.moveBegins()
         window.setFrame(target)
         if wanted != nil { keepOnStage(window) }
         if focus { window.focus() }
-        guard let now = confirmedFrame(of: window, id: id) else {
+        var moved = confirmedFrame(of: window, id: id)
+        if moved == nil, holds(id), uptime() - created < 2 {
+            // The stage is ready within a fraction of a second after it
+            // appears. An app that has not heard of the new display yet may
+            // keep its window on those it knows: ask it once more.
+            Log.info("windows: \(id) did not come to the new stage; asked again")
+            window.setFrame(target)
+            if wanted != nil { keepOnStage(window) }
+            moved = confirmedFrame(of: window, id: id)
+        }
+        guard let now = moved else {
             throw PullError.wouldNotMove
         }
+        HomeKeeper.shared.saw([id: now.size], by: owner)
+        stage.opening?.reached(.moved)
         let button = window.closeButton
         lock.lock()
         closeButtons[id] = button
         lock.unlock()
         Log.info("windows: pulled \(id) (\(window.title)) from \(frame) to \(now)")
+    }
+
+    /// Windows queue. Waits for a hidden app's window to be back on screen.
+    /// They come back all at once and without an animation, so one that the
+    /// window server has twice at the same place stays there. One on another
+    /// Space, or minimized, does not come: 0.3 s is the longest wait.
+    private func waitUntilShown(_ id: CGWindowID) {
+        let deadline = uptime() + 0.3
+        var last: CGRect?
+        while uptime() < deadline {
+            let now = ServerWindow.onScreen().first { $0.id == id && $0.alpha > 0.01 }?.bounds
+            if let now, now == last { return }
+            last = now
+            Thread.sleep(forTimeInterval: 0.02)
+        }
     }
 
     /// AX can still report the old display while WindowServer is already
@@ -470,6 +513,7 @@ final class WindowDirector {
     }
 
     private func look(at area: CGRect) {
+        guard !wholeInSight else { return }
         lock.lock()
         lookedAt = area
         lock.unlock()
@@ -572,8 +616,15 @@ final class WindowDirector {
         // home already.
         before[id] = nil
         lock.unlock()
-        guard let saved, let window = AXWindow.find(pid: saved.pid, windowID: id) else { return }
+        guard let saved else { return }
+        guard let window = AXWindow.find(pid: saved.pid, windowID: id) else {
+            // One whose app does not answer is still where the stage was: a
+            // host started soon after this one sends it home.
+            if ServerWindow.lookup(id) == nil { HomeKeeper.shared.letGo(id, by: owner) }
+            return
+        }
         window.setFrame(saved.frame)
+        HomeKeeper.shared.letGo(id, by: owner)
         Log.info("windows: released \(id) back to \(saved.frame)")
     }
 
@@ -609,9 +660,16 @@ final class WindowDirector {
         return Set(home.keys)
     }
 
+    /// The processes whose windows those are.
+    var fetchedApps: Set<pid_t> {
+        lock.lock(); defer { lock.unlock() }
+        return Set(home.values.map(\.pid))
+    }
+
     /// Another device's stage takes a window pulled here: it is forgotten
     /// without being sent home, and where home is goes with it. Nil when
-    /// the window is not held here.
+    /// the window is not held here. On disk it stays until the other stage
+    /// has written it down as its own, or this one has again.
     func surrender(_ id: CGWindowID) -> Home? {
         lock.lock(); defer { lock.unlock() }
         guard let saved = home.removeValue(forKey: id) else { return nil }
@@ -629,8 +687,8 @@ final class WindowDirector {
     /// The other stage could not take the window after all: it is held
     /// here again, going home to where it was going before.
     func takeBack(_ id: CGWindowID, _ saved: Home) {
-        lock.lock(); defer { lock.unlock() }
-        home[id] = saved
+        lock.withLock { home[id] = saved }
+        HomeKeeper.shared.hold(id, pid: saved.pid, home: saved.frame, size: nil, by: owner)
     }
 
     func focus(_ id: CGWindowID) {
@@ -776,13 +834,31 @@ final class WindowDirector {
                 }
             }
         }
+        let sizes = sizesToTell(now)
         lock.unlock()
+        if let sizes { HomeKeeper.shared.saw(sizes, by: owner) }
         return StageLayout(windows: result, minimized: minimized.sorted())
+    }
+
+    /// Call with `lock` held. The sizes of the pulled windows, minimized ones
+    /// included, when `HomeKeeper` is to hear of them: every ten seconds, so
+    /// that a later host knows how long ago they were here, and within a
+    /// second when one has changed.
+    private func sizesToTell(_ now: Double) -> [CGWindowID: CGSize]? {
+        guard !home.isEmpty, now - sizesTold.time > 1 else { return nil }
+        var sizes: [CGWindowID: CGSize] = [:]
+        for id in home.keys {
+            if let frame = lastSeen[id]?.frame { sizes[id] = CGSize(width: frame.width, height: frame.height) }
+        }
+        guard !sizes.isEmpty, sizes != sizesTold.sizes || now - sizesTold.time > 10 else { return nil }
+        sizesTold = (sizes, now)
+        return sizes
     }
 
     /// Call with `lock` held.
     private func forget(_ id: CGWindowID) {
         home[id] = nil
+        HomeKeeper.shared.letGo(id, by: owner)
         absent[id] = nil
         lastSeen[id] = nil
         closeButtons[id] = nil

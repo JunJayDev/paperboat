@@ -189,6 +189,7 @@ final class ClientApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenu
         // After an update, the Paperboat Host that runs is still the one from before.
         Sharing.restartIfOutdated()
         FormerName.afterRename()
+        CopiedFilesPasteboard.shared.removeOldFolders()
         picker.onPull = { [weak self] mac, window in self?.link(id: mac)?.pull(window) }
         picker.onOpenApp = { [weak self] mac, app in self?.link(id: mac)?.open(app) }
         picker.onRelease = { [weak self] mac, window in self?.link(id: mac)?.release(windowID: window.id) }
@@ -268,7 +269,10 @@ final class ClientApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenu
                   let link = self.links.first(where: { $0.manager?.owns(window) == true }) else { return }
             self.setActiveLink(link)
         }
-        directory.onChange = { [weak self] in self?.refreshHosts() }
+        directory.onChange = { [weak self] in
+            self?.refreshHosts()
+            self?.links.forEach { $0.hostsChanged() }
+        }
         if let file = options.networkFixture {
             directory.fixture = HostDirectory.Fixture(file: file)
             if directory.fixture == nil { Log.error("app: cannot read the network fixture \(file)") }
@@ -478,7 +482,8 @@ final class ClientApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenu
     }
 
     /// A link's connection was lost. The list comes forward, unless windows
-    /// of other Macs are here: the user is working in one of them.
+    /// are here: of other Macs, and the user is working in one of them, or of
+    /// this one, waiting for the connection (`MacLink.holdWindows`).
     func connectionLost(_ link: MacLink) {
         if !hasMirrorWindows { showPicker() }
     }
@@ -1160,10 +1165,11 @@ final class ClientApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenu
               let manager = link.manager else {
             return Log.error("shot: no window matches \(text)")
         }
-        let number = CGWindowID(window.windowNumber)
+        // A window never shown has a negative number.
+        let number = CGWindowID(max(0, window.windowNumber))
         let scale = window.backingScaleFactor
         let bar = manager.handle.window === window ? manager.handle.shownFrame : nil
-        let barNumber = CGWindowID(manager.handle.windowNumber)
+        let barNumber = CGWindowID(max(0, manager.handle.windowNumber))
         let screen = window.screen
         SCShareableContent.getCurrentProcessShareableContent { content, error in
             guard let target = content?.windows.first(where: { $0.windowID == number }) else {

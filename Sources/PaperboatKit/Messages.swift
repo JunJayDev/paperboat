@@ -103,6 +103,12 @@ public struct Hello: Codable {
     /// frames of `FolderRequest.read`.
     public var folders: Bool?
 
+    // MARK: Streaming
+    /// How the client can play sound besides `pcm16`: raw values of
+    /// `AudioFrameHeader.Codec`. A host sends any other codec only to a
+    /// client that names it here.
+    public var soundCodecs: [UInt8]?
+
     public init(version: Int, clientName: String, language: String? = Language.code, handOver: Bool? = nil,
                 displays: [String]? = nil, video: VideoLimits? = nil, device: String? = nil,
                 multiDevice: Bool? = nil, hostFiles: Bool? = nil) {
@@ -332,6 +338,11 @@ public enum ClientMessage: Codable {
     /// How long pictures took from capture to the client's screen lately, in
     /// seconds. The host slows down when that grows.
     case videoDelay(seconds: Double)
+    /// How many bytes of `.video` frames (their payloads) have arrived on
+    /// this connection since it was made, sent shortly after some have. Only
+    /// to a host whose `Welcome.videoReceipts` is true: what it has sent
+    /// beyond this is still on its way.
+    case videoReceived(bytes: Int)
     /// Whether to send the sound of the apps that have windows on the stage.
     case audio(enabled: Bool)
     /// Ask for a small picture of each window in the list, at most `maxSide`
@@ -504,6 +515,10 @@ public struct Welcome: Codable {
     /// True when the host shows its own displays live and takes input for
     /// them: `ClientMessage.entireScreen`.
     public var entireScreen: Bool?
+
+    // MARK: Streaming
+    /// True when the host takes `ClientMessage.videoReceived`.
+    public var videoReceipts: Bool?
 
     public init(version: Int, hostName: String, screenRecording: Bool, accessibility: Bool,
                 tailscaleAddress: String? = nil, appIcons: Bool? = nil, desktop: Bool? = nil, handOver: Bool? = nil,

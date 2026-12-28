@@ -120,6 +120,10 @@ final class HostApp: NSObject, NSApplicationDelegate {
         }
         microphone.start()
 
+        // Windows an earlier host left behind go home now: later, their size
+        // alone no longer says that nobody has moved them since.
+        HomeKeeper.shared.start()
+
         do {
             let server = try Server(microphone: microphone)
             server.onSessionChange = { [weak self] in self?.refreshStatus() }
@@ -266,7 +270,7 @@ final class HostApp: NSObject, NSApplicationDelegate {
                     // everything has settled?
                     var left = stages.count, failed = missing
                     for (number, stage) in stages.enumerated() {
-                        StageCheck.run(stage: stage) { captured in
+                        StageCheck.run(stage: stage) { captured, _ in
                             Log.info("stage-test: stage \(number + 1) (display \(stage.displayID)) checked again with the others up: \(captured ? "its own picture" : "FAILED")")
                             left -= 1
                             if !captured { failed += 1 }

@@ -67,7 +67,7 @@ final class WiredTests: XCTestCase {
     }
 
     func testNoMacNoConnection() throws {
-        let link = WiredLink(port: UInt16.random(in: 48001...50000))
+        let link = WiredLink(port: UInt16.random(in: 48001...49151))
         link.start()
         waitUntil("the device's relays listen") { link.sessionPort != nil }
         let lonely = Exchange(port: link.sessionPort!, sending: Data("hello".utf8), expecting: 1)

@@ -1,6 +1,8 @@
 import AppKit
 import PaperboatKit
+import PaperboatPrivate
 import Network
+import ScreenCaptureKit
 
 /// Everything the host does for one connected client. Several devices
 /// have a session each, side by side, with a stage each; what this Mac has
@@ -71,7 +73,7 @@ final class Session {
     }
     private var active: Active?
     /// Whether the client wants the sound, and the processes owning windows on
-    /// the stage, whose apps it comes from. Session queue.
+    /// the stage whose sound it is (`StageSound`). Session queue.
     private var soundWanted = false
     /// The client's caps on the pictures. Session queue.
     private var videoLimits = VideoLimits()
@@ -85,7 +87,15 @@ final class Session {
     // on the ordered socket. Keep only the newest request for each item.
     private var artwork = ArtworkQueue()
     private var artworkTimer: DispatchWorkItem?
+    /// The apps whose small icons went with the window list: once for each,
+    /// the client keeps them. `listQueue`.
     private var sentCatalogIcons = Set<Int32>()
+    /// The window list and the pictures of its windows leave from here, in
+    /// the order `sentPictures` is told of them. Over Tailscale it is the
+    /// session queue, where the pictures wait for their turn (`artwork`).
+    private let listQueue: DispatchQueue
+    /// List queue. Which pictures this client has already.
+    private var sentPictures = SentPictures()
     // The preview request normally follows listWindows on the same connection.
     // Reuse that scan on windowQueue instead of asking every app twice.
     private var recentCatalog: (time: Double, ids: [CGWindowID])?
@@ -104,7 +114,8 @@ final class Session {
 
     // Main queue: bringing the stage up and taking it down.
     private var stageWaiters: [(Active?) -> Void] = []
-    private var creatingStage = false
+    private var openingStage: OpeningTimer?
+    private var creatingStage: Bool { openingStage != nil }
     private var pullsInFlight = 0
     /// The windows of those pulls until the stage is there. Main queue.
     private var pulling: Set<CGWindowID> = []
@@ -138,6 +149,9 @@ final class Session {
     /// A connection carries one picture at a time: asking for the entire
     /// screen sends the stage's windows home first, and a pull ends it.
     private let entireScreen: EntireScreenHost
+    /// Main queue. While a stage comes up or goes home the device can
+    /// change its mind about which display to show, or stop looking.
+    private var screenRequest = 0
     /// Main queue. The client looks at one of this Mac's displays.
     var showsEntireScreen: Bool { entireScreen.running }
     /// Session queue. Where input goes: the stage's windows, or the display
@@ -158,6 +172,7 @@ final class Session {
     init(connection: NWConnection, microphone: VirtualMicrophone) {
         self.connection = PaperboatConnection(connection, queue: queue)
         tunnel = TailscaleAddress.contains(connection.endpoint) || SlowLink.commandLineRate != nil
+        listQueue = tunnel ? queue : DispatchQueue(label: "paperboat.list", qos: .userInitiated)
         self.microphone = microphone
         entireScreen = EntireScreenHost(connection: self.connection, queue: queue)
         entireScreen.label = { [weak self] in self?.peerLabel ?? "" }
@@ -167,7 +182,10 @@ final class Session {
     private func drainArtwork() {
         guard artworkTimer == nil, !connection.isClosed, !artwork.isEmpty else { return }
         let message = artwork.next(pending: connection.pendingBytes, now: uptime())
-        if let message { connection.send(message) }
+        if let message {
+            if case .preview(let picture) = message { sentPictures.went(picture.windowID) }
+            connection.send(message)
+        }
         guard !artwork.isEmpty else { return }
         let work = DispatchWorkItem { [weak self] in
             self?.artworkTimer = nil
@@ -240,6 +258,10 @@ final class Session {
             return
         }
         ended = true
+        // A pull waiting for its stage holds the session. The build, if it
+        // has begun, will discard the stage when the check comes back.
+        stageWaiters = []
+        if let openingStage { StageCheck.cancel(openingStage) }
         HostShared.host.unregister(self)
         // The microphone may go to a device still here.
         HostShared.host.sessions.forEach { $0.refreshMicrophone() }
@@ -261,20 +283,30 @@ final class Session {
         }
         stageWaiters.append(body)
         guard !creatingStage else { return }
-        creatingStage = true
         hasStage = true
+        previews.giveWay()
+        let opening = OpeningTimer()
+        openingStage = opening
+        // Windows that a host before this one left behind go home first.
+        HomeKeeper.shared.whenReturned { [weak self] in self?.makeStage(for: screen, opening: opening) }
+    }
 
+    /// Main queue. The part of `withStage` that makes the stage.
+    private func makeStage(for screen: ScreenInfo, opening: OpeningTimer) {
+        guard !ended else { return }
         let visible = CGSize(width: screen.visibleWidth.rounded(), height: screen.visibleHeight.rounded())
         // The stage refreshes as often as the client's screen can show.
         let refresh = min(max(screen.refreshRate.rounded(), 60), 120)
         // Any of them may come back to the stage by itself (StageStrays).
         let windowsBefore = ServerWindow.all()
-        Stage.create(visibleSize: visible, scale: screen.scale, refreshRate: refresh) { [weak self] stage in
+        Stage.create(visibleSize: visible, scale: screen.scale, refreshRate: refresh, opening: opening,
+                     needed: { [weak self] in self?.ended == false }) { [weak self] stage in
             guard let self else { return stage?.destroy() ?? () }
-            self.creatingStage = false
+            self.openingStage = nil
             let waiters = self.stageWaiters
             self.stageWaiters = []
             guard let stage, !self.ended else {
+                opening.failed(stage == nil ? "no stage" : "the device left")
                 stage?.destroy()
                 self.hasStage = false
                 if !self.ended {
@@ -284,7 +316,7 @@ final class Session {
                 return waiters.forEach { $0(nil) }
             }
 
-            let director = WindowDirector(stage: stage, windowsBefore: windowsBefore)
+            let director = WindowDirector(stage: stage, windowsBefore: windowsBefore, wholeInSight: self.takesHandOver)
             director.acted(at: self.lastInput)
             director.expect(self.pulling)
             let video = VideoPipeline(stage: stage, director: director, connection: self.connection,
@@ -292,24 +324,35 @@ final class Session {
             let shapes = WindowShapes(scale: stage.scale, displayID: stage.displayID)
             shapes.onShape = { [weak self] shape in self?.connection.send(HostMessage.shape(shape)) }
             let audio = AudioCapture(displayID: stage.displayID, connection: self.connection)
-            video.onLayout = { [weak self, weak shapes] layout in
+            video.onLayout = { [weak self, weak shapes, weak director] layout in
                 // The system's cover over a window's buttons gets no window
                 // of its own on the client, so needs no outline.
                 shapes?.ensure(layout.windows.filter { $0.controlsOf == nil })
-                let apps = Set(layout.windows.map(\.pid))
+                // A fetched window counts whatever its level; any other only
+                // as an ordinary window.
+                let ordinary = layout.windows.filter { $0.layer == 0 }.map(\.pid)
+                let apps = StageSound.apps(onStage: Set(layout.windows.map(\.pid)),
+                                           shown: (director?.fetchedApps ?? []).union(ordinary),
+                                           responsible: PaperboatResponsiblePID)
                 self?.queue.async {
-                    guard let self else { return }
+                    guard let self, let director, self.active?.director === director else { return }
                     self.stageApps = apps
                     self.updateSound()
                 }
                 let occupied = !layout.windows.isEmpty || !layout.minimized.isEmpty
                 DispatchQueue.main.async {
-                    guard let self else { return }
+                    guard let self, let director, self.peerLock.withLock({ self.peerDirector === director }) else { return }
                     if occupied {
                         self.emptySince = nil
                     } else if self.emptySince == nil {
                         self.emptySince = uptime()
                     }
+                }
+            }
+            video.onCaptureStopped = { [weak self, weak video] error in
+                DispatchQueue.main.async {
+                    guard let self, let video else { return }
+                    self.captureEnded(video, error)
                 }
             }
             stage.pointerMargin = DockKeeper.margin
@@ -338,14 +381,51 @@ final class Session {
             self.idleTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
                 self?.closeStageIfIdle()
             }
-            video.start { [weak self] error in
+            // The windows below do not wait for it to run.
+            video.start { [weak self, weak video] error in
                 guard let error else { return }
                 Log.error("session: video did not start: \(error)")
-                guard let self else { return }
-                self.connection.send(HostMessage.notice(self.text("对方 Mac 没能开始采集画面：\(error.localizedDescription)",
-                                                                  "The other Mac couldn't start capturing the screen: \(error.localizedDescription)")))
+                opening.failed("the capture did not start")
+                DispatchQueue.main.async {
+                    guard let self, let video else { return }
+                    let notice = self.text("对方 Mac 没能开始采集画面：\(error.localizedDescription)",
+                                           "The other Mac couldn't start capturing the screen: \(error.localizedDescription)")
+                    self.captureEnded(video, error, notice: notice)
+                }
             }
             waiters.forEach { $0(created) }
+        }
+    }
+
+    /// Main queue. The capture of the stage has ended for good: `Capture` has
+    /// tried to open it again, or someone at this Mac stopped it by hand. The
+    /// client would show the last picture for ever, over windows that still
+    /// take its clicks, so the windows go home and it is told why.
+    ///
+    /// No new stage in its place: each of those tries has checked the stage
+    /// and opened a new stream, so another stage would most likely fail as
+    /// well, and after a stop by hand it is not for Paperboat to go on. The
+    /// device may fetch the windows again.
+    private func captureEnded(_ video: VideoPipeline, _ error: Error?, notice: String? = nil) {
+        guard !ended, queue.sync(execute: { active?.video === video }) else { return }
+        // In the menu macOS shows while the screen is being recorded.
+        let byHand = (error as? SCStreamError)?.code == .userStopped
+        Log.error("session: the stage's picture has ended\(byHand ? ", stopped by hand on this Mac" : ""); its windows go home")
+        closeStage { [weak self] in
+            guard let self, !self.ended else { return }
+            // Unless a window fetched meanwhile has its stage already.
+            if self.queue.sync(execute: { self.active == nil }) {
+                // The iPhone app leaves a window only once a layout has come
+                // without it; the stage's end alone would leave it with an
+                // empty screen. Number 0: not to wait for a picture.
+                self.connection.send(HostMessage.geometry(Geometry(frameSeq: 0, windows: [], minimized: [])))
+                self.connection.send(HostMessage.stageClosed)
+            }
+            self.connection.send(HostMessage.notice(notice ?? (byHand
+                ? self.text("对方 Mac 上的屏幕录制已被手动停止，窗口已送回原处。",
+                            "Screen recording was stopped on the other Mac, so its windows were sent back.")
+                : self.text("对方 Mac 的画面中断，未能恢复。窗口已送回原处，可以重新打开。",
+                            "The picture from the other Mac was interrupted and couldn't be restored. Its windows were sent back; you can open them again."))))
         }
     }
 
@@ -386,7 +466,9 @@ final class Session {
         }
         Log.info("session: the stage is empty; removing it")
         closeStage {
-            if !self.ended { self.connection.send(HostMessage.stageClosed) }
+            if !self.ended, self.queue.sync(execute: { self.active == nil }) {
+                self.connection.send(HostMessage.stageClosed)
+            }
         }
     }
 
@@ -403,6 +485,8 @@ final class Session {
             defer {
                 self.active = nil
                 self.stageApps = []
+                // A separate listening tap may still be playing these apps.
+                _ = SoundRemote.shared.stageSound([], of: self)
                 self.needsFocus = false
             }
             return self.active
@@ -503,6 +587,7 @@ final class Session {
             // A client that knows of other devices is told which windows
             // are on one; another only sees them off its stage.
             let peers = multiDevice ? HostShared.host.sessions.filter { $0 !== self } : []
+            let director = active?.director
             windowQueue.async {
                 var catalog = WindowDirector.catalog(stageBounds: stageBounds, iconSide: self.tunnel ? 32 : 64)
                 self.recentCatalog = (uptime(), catalog.windows.map(\.id))
@@ -514,18 +599,19 @@ final class Session {
                 for index in catalog.windows.indices {
                     catalog.windows[index].elsewhere = holders[catalog.windows[index].id]
                 }
-                if self.tunnel {
-                    self.queue.async { [windows = catalog.windows, icons = catalog.icons] in
-                        let fresh = icons.filter { self.sentCatalogIcons.insert($0.pid).inserted }
-                        self.connection.send(HostMessage.windowList(windows: windows, icons: fresh))
-                    }
-                } else {
-                    self.connection.send(HostMessage.windowList(windows: catalog.windows, icons: catalog.icons))
+                let leading = (director?.held ?? []).sorted() + catalog.windows.prefix(1).map(\.id)
+                self.listQueue.async { [windows = catalog.windows, icons = catalog.icons] in
+                    self.sentPictures.listed(windows.map(\.id), leading: leading)
+                    // An app that is gone leaves its number to another.
+                    self.sentCatalogIcons.formIntersection(icons.map(\.pid))
+                    let fresh = icons.filter { self.sentCatalogIcons.insert($0.pid).inserted }
+                    self.connection.send(HostMessage.windowList(windows: windows, icons: fresh))
                 }
             }
         case .pull(let id, let focus, let screen, let frame):
             if tunnel {
                 artwork.prioritizeWindow(now: uptime())
+                sentPictures.dropWaiting()
                 Log.info("session: pull \(id), \(connection.pendingBytes) bytes pending")
             }
             DispatchQueue.main.async { self.pull(id, focus: focus, screen: screen, frame: frame?.cgRect) }
@@ -577,6 +663,8 @@ final class Session {
             video?.requestKeyframe()
         case .videoDelay(let seconds):
             video?.clientDelay(seconds)
+        case .videoReceived(let bytes):
+            video?.clientReceived(bytes)
         case .videoLimits(let limits):
             videoLimits = limits
             active?.video.limit(limits)
@@ -598,9 +686,17 @@ final class Session {
                 self.recentCatalog = nil
                 self.previews.capture(ids, maxSide: self.tunnel ? min(360, maxSide) : maxSide) { [weak self] preview in
                     guard let self else { return }
-                    guard self.tunnel else { return self.connection.send(HostMessage.preview(preview)) }
-                    self.queue.async {
-                        guard generation == self.artwork.generation else { return }
+                    let mark = SentPictures.mark(of: preview.jpeg)
+                    self.listQueue.async {
+                        // No answer to a picture that has not changed: a
+                        // client waits for none, and keeps the one it has.
+                        guard self.tunnel else {
+                            guard self.sentPictures.offer(preview.windowID, mark: mark) else { return }
+                            self.sentPictures.went(preview.windowID)
+                            return self.connection.send(HostMessage.preview(preview))
+                        }
+                        guard generation == self.artwork.generation,
+                              self.sentPictures.offer(preview.windowID, mark: mark) else { return }
                         self.artwork.enqueue(.preview(preview))
                         self.drainArtwork()
                     }
@@ -717,7 +813,7 @@ final class Session {
     }
 
     /// Session queue. Sound comes while there is a stage and the client wants
-    /// it, from the apps that have windows on the stage.
+    /// it, from the apps whose windows are on it.
     private func updateSound() {
         // While the device listens without a window, that capture carries
         // the stage's sound too (SoundListener).
@@ -729,6 +825,7 @@ final class Session {
         guard !ended else { return }
         pullsInFlight += 1
         // Entire Screen (entire-screen): one picture at a time; a window fetched ends it.
+        screenRequest &+= 1
         entireScreen.stop()
         pulling.insert(id)
         queue.sync { active?.director.expect([id]) }
@@ -768,6 +865,7 @@ final class Session {
                         from.peer.takeBack(id, from.home)
                     }
                     Log.error("session: pull \(id) failed: \(error)")
+                    active.stage.opening?.failed("window \(id) did not come")
                     let message = (error as? WindowDirector.PullError) == .paperboats
                         ? self.text("这是 Paperboat 自己的窗口，不能拿到其他设备上。", "This window belongs to Paperboat and can't be moved to another device.")
                         : "\(error)"
@@ -841,18 +939,23 @@ final class Session {
     /// was, and the stage goes: they are on the display it looks at then.
     private func showEntireScreen(_ request: EntireScreenRequest?) {
         guard !ended else { return }
+        screenRequest &+= 1
+        let number = screenRequest
         guard let request else { return entireScreen.stop() }
         // A stage on its way up is let finish, then taken down.
         guard !creatingStage else {
-            return stageWaiters.append { [weak self] _ in self?.showEntireScreen(request) }
+            return stageWaiters.append { [weak self] _ in
+                guard let self, self.screenRequest == number else { return }
+                self.showEntireScreen(request)
+            }
         }
         guard hasStage else { return entireScreen.show(request) }
         Log.info("session: \(clientName ?? "the client") asks for the entire screen; its windows go home first")
         closeStage { [weak self] in
-            guard let self, !self.ended else { return }
+            guard let self, !self.ended, self.queue.sync(execute: { self.active == nil }) else { return }
             self.connection.send(HostMessage.stageClosed)
             // A window fetched meanwhile has the connection's picture again.
-            guard !self.hasStage, !self.creatingStage else { return }
+            guard self.screenRequest == number, !self.hasStage, !self.creatingStage else { return }
             self.entireScreen.show(request)
         }
     }
@@ -883,6 +986,12 @@ final class Session {
         clientVersion = hello.version
         multiDevice = hello.multiDevice == true
         takesHostFiles = hello.hostFiles == true
+        connection.device = hello.device
+        // Over the internet uncompressed sound takes as much as the picture
+        // may get; on a local network it costs nothing worth saving.
+        if tunnel, let codec = (hello.soundCodecs ?? []).lazy.compactMap({ AudioFrameHeader.Codec(rawValue: $0) }).first {
+            connection.soundCodec = codec
+        }
         let name = hello.clientName
         queue.async { self.label = name }
         peerLock.withLock { peerName = name }
@@ -939,8 +1048,13 @@ final class Session {
         // MARK: Entire Screen (entire-screen)
         welcome.entireScreen = true
 
+        // MARK: Streaming
+        welcome.videoReceipts = true
+
         connection.send(HostMessage.welcome(welcome))
         HostShared.host.register(self)
+        // Before it lists the windows, let alone fetches one.
+        HomeKeeper.shared.start()
         // Who has the microphone may have changed: the one that came last
         // has it while nobody types.
         HostShared.host.sessions.forEach { $0.refreshMicrophone() }

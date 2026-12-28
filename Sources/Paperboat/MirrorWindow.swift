@@ -28,6 +28,9 @@ final class MirrorWindow: NSWindow {
         isOpaque = false
         backgroundColor = .clear
         hasShadow = true
+        // What the remote app opens and closes brings the other Mac's own
+        // animation in the picture. A window the user fetches or sends back
+        // does not: see `appear` and `leave`.
         animationBehavior = .none
         isMovable = false
         acceptsMouseMovedEvents = true
@@ -91,9 +94,59 @@ final class MirrorWindow: NSWindow {
         mirrorView.stageFrame = info.frame.cgRect
     }
 
+    /// The connection is lost and the window waits for it, darkened, with the
+    /// last picture it had.
+    private(set) var isWaiting = false
+
+    func setWaiting(_ waiting: Bool) {
+        guard waiting != isWaiting else { return }
+        isWaiting = waiting
+        mirrorView.darken(waiting)
+    }
+
+    // MARK: Coming and going
+
+    /// Sent back or given up, and fading: already none of the Mac's windows.
+    private(set) var isLeaving = false
+
+    /// How much smaller a window is as it comes and goes. Its shadow keeps
+    /// the full size, which so little does not show.
+    private static let small: CGFloat = 0.98
+
+    /// Fades in a window that has just been put on the screen with an
+    /// `alphaValue` of 0. Its picture is live from the first moment.
+    func appear() {
+        guard !isLeaving else { return }
+        if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            mirrorView.scale(from: Self.small, to: 1, duration: 0.18)
+        }
+        NSAnimationContext.runAnimationGroup({ context in
+            context.duration = 0.18
+            context.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            animator().alphaValue = 1
+        }, completionHandler: nil)
+    }
+
+    /// Fades out with the last picture, then leaves the screen.
+    func leave() {
+        guard !isLeaving else { return }
+        isLeaving = true
+        guard isVisible else { return orderOut(nil) }
+        // A click on what is going belongs to what is behind it.
+        ignoresMouseEvents = true
+        if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            mirrorView.scale(from: 1, to: Self.small, duration: 0.15)
+        }
+        NSAnimationContext.runAnimationGroup({ context in
+            context.duration = 0.15
+            context.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            animator().alphaValue = 0
+        }, completionHandler: { self.orderOut(nil) })
+    }
+
     // Menus, tooltips and other floating things must not take the keyboard
     // away from the window they belong to.
-    override var canBecomeKey: Bool { info.layer == 0 }
+    override var canBecomeKey: Bool { info.layer == 0 && !isLeaving }
     override var canBecomeMain: Bool { info.layer == 0 }
 
     override func becomeKey() {
@@ -221,6 +274,65 @@ final class MirrorView: NSView {
                                            width: visible.width / region.width,
                                            height: visible.height / region.height)
         contentLayer.contents = surface
+    }
+
+    // MARK: Waiting
+
+    /// Lies over the picture while the window waits: as large as the picture
+    /// and one even tone, so that nothing of Paperboat's is drawn into it.
+    private var shade: CALayer?
+
+    func darken(_ on: Bool) {
+        let from = shade?.presentation()?.opacity ?? shade?.opacity ?? 0
+        let to: Float = on ? 0.45 : 0
+        let fade = CABasicAnimation(keyPath: "opacity")
+        fade.fromValue = from
+        fade.toValue = to
+        fade.duration = 0.2
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        if on {
+            let shade = self.shade ?? CALayer()
+            shade.backgroundColor = NSColor.black.cgColor
+            shade.frame = contentLayer.bounds.isEmpty ? bounds : contentLayer.frame
+            shade.opacity = to
+            shade.add(fade, forKey: "darken")
+            if shade.superlayer == nil { layer?.addSublayer(shade) }
+            self.shade = shade
+        } else if let shade {
+            self.shade = nil
+            shade.opacity = to
+            shade.add(fade, forKey: "darken")
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { shade.removeFromSuperlayer() }
+        }
+        CATransaction.commit()
+    }
+
+    /// Runs the whole picture from one size to another about its middle. Only
+    /// on the screen: the view and its window keep their size throughout.
+    func scale(from: CGFloat, to: CGFloat, duration: Double) {
+        guard let layer else { return }
+        // AppKit keeps the anchor of a view's layer in a corner.
+        let middle = CGPoint(x: layer.bounds.width * (0.5 - layer.anchorPoint.x),
+                             y: layer.bounds.height * (0.5 - layer.anchorPoint.y))
+        func transform(_ scale: CGFloat) -> NSValue {
+            let moved = CATransform3DMakeTranslation(middle.x * (1 - scale), middle.y * (1 - scale), 0)
+            return NSValue(caTransform3D: CATransform3DScale(moved, scale, scale, 1))
+        }
+        let animation = CABasicAnimation(keyPath: "transform")
+        // If sent back while still growing, shrink from the size on screen.
+        if layer.animation(forKey: "scale") != nil, let current = layer.presentation() {
+            animation.fromValue = NSValue(caTransform3D: current.transform)
+        } else {
+            animation.fromValue = transform(from)
+        }
+        animation.toValue = transform(to)
+        animation.duration = duration
+        animation.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        // One that shrinks stays small until its window has gone.
+        animation.fillMode = .forwards
+        animation.isRemovedOnCompletion = to == 1
+        layer.add(animation, forKey: "scale")
     }
 
     // MARK: Pointer shape

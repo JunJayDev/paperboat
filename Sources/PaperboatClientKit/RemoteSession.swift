@@ -57,6 +57,9 @@ public final class RemoteSession {
     /// The connection's queue: whether the host has welcomed this client,
     /// and what it said if it has not.
     private var welcomed = false
+    /// The host serves several devices, and never ends a session without a
+    /// word why: one cut off in silence has crashed or was killed.
+    private var saysGoodbye = false
     private var refused: String?
     private var greeted = false
     private var farewellHeard: Farewell?
@@ -65,7 +68,11 @@ public final class RemoteSession {
     private let decoder = Decoder()
     private var pingTimer: DispatchSourceTimer?
     private var pingID: UInt32 = 0
-    private var lastKeyframeRequest = 0.0
+    /// Connection's queue: whether the host is still there.
+    private var pulse = LinkPulse()
+    /// Connection's queue: the requests for a keyframe, and the next one.
+    private var keyframes = KeyframeRequests()
+    private var keyframeRequest: DispatchWorkItem?
     private var finished = false
 
     public var onState: ((State) -> Void)?
@@ -184,14 +191,22 @@ public final class RemoteSession {
     private var slot: (CVPixelBuffer, VideoFrameHeader)?
     private var slotScheduled = false
 
-    /// host clock − client clock, from the ping with the shortest round trip.
-    private var clockOffset: Double?
-    private var bestRoundTrip = Double.infinity
+    /// host clock − client clock (connection's queue).
+    private var clock = ClockMatch()
     private var roundTrip = 0.0
 
     /// Delay of the pictures shown since the last report to the host.
     private var delaySum = 0.0
     private var delayCount = 0
+
+    // Connection's queue: bytes of pictures that arrived, for the host's
+    // rate control, and when it was last told (`videoReceived`).
+    private var takesReceipts = false
+    private var videoBytesIn = 0
+    private var lastReceipt = 0.0
+    private var receiptDue = false
+    /// One receipt per this many seconds at most.
+    private static let receiptInterval = 0.03
 
     private var stats = Stats()
     private struct Stats {
@@ -214,7 +229,10 @@ public final class RemoteSession {
     /// `key` is the pairing key for this host, or the Scripts/deploy.sh
     /// secret. The hello goes out with the proof of which key this is
     /// (`DeviceProof`), and with the device's id when the key names it.
-    public func connect(hello: Hello, key: PaperboatSecurity.PreSharedKey) {
+    /// An attempt that has got nowhere after `limit` seconds fails: long
+    /// enough for the first connection through Tailscale, which can take
+    /// several.
+    public func connect(hello: Hello, key: PaperboatSecurity.PreSharedKey, limit: TimeInterval = 10) {
         DispatchQueue.main.async { self.onState?(.connecting) }
         let nw = NWConnection(host: NWEndpoint.Host(host), port: NWEndpoint.Port(rawValue: port)!,
                               using: PaperboatSecurity.parameters(keys: [key]))
@@ -224,6 +242,7 @@ public final class RemoteSession {
         decoder.onPicture = { [weak self] buffer, header, seconds in
             guard let self else { return }
             self.stats.decodeSeconds += seconds
+            if header.keyframe { self.keyframeCame() }
             self.slotLock.lock()
             self.slot = (buffer, header)
             let schedule = !self.slotScheduled
@@ -233,15 +252,17 @@ public final class RemoteSession {
                 DispatchQueue.main.async { self.deliverPicture() }
             }
         }
-        decoder.onFailure = { [weak self] in self?.requestKeyframe() }
+        decoder.onFailure = { [weak self] in self?.needKeyframe() }
 
-        connection.onReady = { [weak self] in
-            guard let self else { return }
+        connection.onReady = { [weak self, weak connection] in
+            guard let self, let connection else { return }
             Log.info("net: connected to \(self.host):\(self.port)")
             self.greeted = true
             var hello = hello
             if hello.device == nil, !key.isLegacy { hello.device = key.identity }
             hello.proof = DeviceProof.make(with: key, on: nw)
+            let codecs = AudioFrameHeader.Codec.playable
+            if !codecs.isEmpty { hello.soundCodecs = codecs.map(\.rawValue) }
             connection.send(ClientMessage.hello(hello))
             self.startPings()
         }
@@ -251,9 +272,10 @@ public final class RemoteSession {
             Log.info("net: closed\(error.map { " (\($0))" } ?? "")")
             self.pingTimer?.cancel()
             self.pingTimer = nil
+            self.keyframeRequest?.cancel()
+            self.keyframeRequest = nil
             self.intake.cancelAll()
             DispatchQueue.main.async { for id in Array(self.fetches.keys) { self.endFetch(id, with: nil) } }
-            guard !self.finished else { return }
             let said = self.welcomed ? nil : self.refused
             // An orderly close in answer to the hello is a refusal even when
             // the reason did not arrive: hosts before protocol 4 hang up
@@ -265,9 +287,10 @@ public final class RemoteSession {
             // A link that fails ends with an error; the host closing ends
             // without one.
             let farewell = self.farewellHeard
-            let ended = self.welcomed && (error == nil || farewell != nil)
-            let problem = turnedAway ? Problem.turnedAway : ended ? .endedByHost : error.map(Self.problem) ?? .dropped
+            let problem = turnedAway ? Problem.turnedAway
+                : Self.problem(welcomed: self.welcomed, saysGoodbye: self.saysGoodbye, farewell: farewell, error: error)
             DispatchQueue.main.async {
+                guard !self.finished else { return }
                 self.refusal = said
                 self.farewell = farewell
                 self.problem = problem
@@ -275,6 +298,12 @@ public final class RemoteSession {
             }
         }
         connection.start()
+        queue.asyncAfter(deadline: .now() + limit) { [weak self, weak connection] in
+            // A host can answer pings before it has accepted the hello.
+            guard let self, let connection, !self.welcomed, !connection.isClosed else { return }
+            Log.info("net: no connection to \(self.host):\(self.port) after \(Int(limit)) s")
+            connection.end(NWError.posix(.ETIMEDOUT))
+        }
     }
 
     public func disconnect() {
@@ -283,6 +312,10 @@ public final class RemoteSession {
     }
 
     public func send(_ message: ClientMessage) {
+        // Stopping Entire Screen ourselves gets no answer from the host.
+        if case .entireScreen(nil) = message {
+            queue.async { self.endPictures() }
+        }
         connection?.send(message)
     }
 
@@ -292,6 +325,15 @@ public final class RemoteSession {
     public func sendAudio(_ header: AudioFrameHeader, _ samples: Data) {
         guard let connection, connection.pendingBytes < 200_000 else { return }
         connection.send(.audio, header.encoded(with: samples))
+    }
+
+    /// Why a session that was not turned away is over. Only `.dropped` and
+    /// its like are worth coming straight back for: after `.endedByHost`,
+    /// another device may have the host's one place.
+    static func problem(welcomed: Bool, saysGoodbye: Bool, farewell: Farewell?, error: Error?) -> Problem {
+        if farewell != nil { return welcomed ? .endedByHost : error.map(problem) ?? .dropped }
+        if let error { return problem(error) }
+        return welcomed && !saysGoodbye ? .endedByHost : .dropped
     }
 
     private static func problem(_ error: Error) -> Problem {
@@ -332,10 +374,12 @@ public final class RemoteSession {
     private func receive(_ kind: FrameKind, _ data: Data) {
         switch kind {
         case .video:
-            guard let (header, picture) = VideoFrameHeader.decode(data) else { return }
+            videoBytesIn += data.count
+            sendReceipt()
+            guard let (header, picture) = VideoFrameHeader.decode(data) else { return decoder.lostPicture() }
             stats.received += 1
             stats.bytes += data.count
-            if let offset = clockOffset {
+            if let offset = clock.offset {
                 let link = uptime() + offset - Double(header.encodeTime) / 1e9
                 stats.linkSum += link
                 stats.linkMax = max(stats.linkMax, link)
@@ -344,7 +388,8 @@ public final class RemoteSession {
             decoder.decode(header, picture)
             if uptime() - stats.since >= 5 { report() }
         case .videoFormat:
-            if let format = VideoFormat.decode(data) { decoder.configure(format) }
+            guard let format = VideoFormat.decode(data) else { return decoder.lostFormat() }
+            decoder.configure(format)
         case .audio:
             if let (header, samples) = AudioFrameHeader.decode(data) { audio?.receive(header, samples) }
         case .file:
@@ -362,15 +407,16 @@ public final class RemoteSession {
 
     private func handle(_ message: HostMessage) {
         switch message {
-        case .pong(_, let clientTime, let hostTime):
+        case .pong(let id, let clientTime, let hostTime):
+            pulse.answered(id)
             let now = uptime()
             roundTrip = now - clientTime
-            if roundTrip < bestRoundTrip {
-                bestRoundTrip = roundTrip
-                clockOffset = hostTime - (clientTime + roundTrip / 2)
-            }
+            clock.slept(sleptSeconds(), now: now)
+            clock.answered(sent: clientTime, hostTime: hostTime, now: now)
         case .welcome(let welcome):
             welcomed = true
+            saysGoodbye = welcome.multiDevice == true
+            takesReceipts = welcome.videoReceipts == true
             Log.info("net: welcome from \(welcome.hostName)")
             DispatchQueue.main.async {
                 self.takesFiles = welcome.files == true
@@ -381,6 +427,7 @@ public final class RemoteSession {
             Log.info("net: stage \(stage.width)x\(stage.height), visible \(stage.visible)")
             DispatchQueue.main.async { self.onStage?(stage) }
         case .stageClosed:
+            endPictures()
             Log.info("net: stage closed")
             DispatchQueue.main.async { self.onStage?(nil) }
         case .windowList(let windows, let icons):
@@ -476,6 +523,7 @@ public final class RemoteSession {
 
         // MARK: Entire Screen (entire-screen)
         case .entireScreen(let info):
+            if info.state == .ended || info.state == .failed { endPictures() }
             Log.info("net: entire screen \(info.state.rawValue), \(info.display?.name ?? "no display") \(info.pixelWidth)x\(info.pixelHeight)")
             DispatchQueue.main.async { self.onEntireScreen?(info) }
         }
@@ -492,7 +540,7 @@ public final class RemoteSession {
         let now = uptime()
         queue.async {
             self.stats.shown += 1
-            if let offset = self.clockOffset {
+            if let offset = self.clock.offset {
                 let delay = now + offset - Double(header.captureTime) / 1e9
                 self.stats.delaySum += delay
                 self.stats.delayMax = max(self.stats.delayMax, delay)
@@ -503,11 +551,56 @@ public final class RemoteSession {
         }
     }
 
-    private func requestKeyframe() {
-        let now = uptime()
-        guard now - lastKeyframeRequest > 0.5 else { return }
-        lastKeyframeRequest = now
-        connection?.send(ClientMessage.requestKeyframe)
+    /// Connection's queue. Tells the host what has arrived, at once or when
+    /// the last receipt is long enough ago.
+    private func sendReceipt() {
+        guard takesReceipts, !receiptDue, connection?.isClosed == false else { return }
+        let wait = lastReceipt + Self.receiptInterval - uptime()
+        guard wait > 0 else {
+            lastReceipt = uptime()
+            connection?.send(ClientMessage.videoReceived(bytes: videoBytesIn))
+            return
+        }
+        receiptDue = true
+        queue.asyncAfter(deadline: .now() + wait) { [weak self] in
+            guard let self else { return }
+            self.receiptDue = false
+            self.sendReceipt()
+        }
+    }
+
+    /// Connection's queue. The pictures cannot be read before a keyframe:
+    /// asks for one until one has been decoded.
+    private func needKeyframe() {
+        guard let wait = keyframes.needed(now: uptime()) else { return }
+        requestKeyframe(after: wait)
+    }
+
+    private func keyframeCame() {
+        keyframes.came(now: uptime())
+        keyframeRequest?.cancel()
+        keyframeRequest = nil
+    }
+
+    /// The next stage has its own encoder. It owes us no picture of this one.
+    private func endPictures() {
+        keyframeRequest?.cancel()
+        keyframeRequest = nil
+        keyframes = KeyframeRequests()
+        delaySum = 0
+        delayCount = 0
+    }
+
+    private func requestKeyframe(after wait: Double) {
+        keyframeRequest?.cancel()
+        let request = DispatchWorkItem { [weak self] in
+            guard let self, let connection = self.connection, !connection.isClosed else { return }
+            let next = self.keyframes.asked(now: uptime())
+            connection.send(ClientMessage.requestKeyframe)
+            self.requestKeyframe(after: next)
+        }
+        keyframeRequest = request
+        if wait > 0 { queue.asyncAfter(deadline: .now() + wait, execute: request) } else { request.perform() }
     }
 
     /// Tells the host the pointer crossed one of this Mac's edges, the time
@@ -515,7 +608,7 @@ public final class RemoteSession {
     /// clocks are matched by the first answer to a ping.
     public func sendCrossing(_ kind: PointerCrossing.Kind, edge: ScreenEdge, time: Double) {
         queue.async {
-            guard let offset = self.clockOffset else { return }
+            guard let offset = self.clock.offset else { return }
             self.connection?.send(ClientMessage.crossing(PointerCrossing(kind: kind, edge: edge, time: time + offset)))
         }
     }
@@ -524,17 +617,42 @@ public final class RemoteSession {
         let timer = DispatchSource.makeTimerSource(queue: queue)
         timer.schedule(deadline: .now(), repeating: 1.0)
         timer.setEventHandler { [weak self] in
-            guard let self else { return }
-            self.pingID &+= 1
-            self.connection?.send(ClientMessage.ping(id: self.pingID, clientTime: uptime()))
+            guard let self, let connection = self.connection, !connection.isClosed else { return }
+            guard self.pulse.beat(arrivals: connection.arrivals, bulk: connection.bulkBytesSent) else {
+                Log.info("net: nothing arrives from \(self.host) any more; giving the connection up")
+                return connection.end(NWError.posix(.ETIMEDOUT))
+            }
+            self.ping()
             if self.delayCount > 0 {
-                self.connection?.send(ClientMessage.videoDelay(seconds: self.delaySum / Double(self.delayCount)))
+                connection.send(ClientMessage.videoDelay(seconds: self.delaySum / Double(self.delayCount)))
                 self.delaySum = 0
                 self.delayCount = 0
             }
         }
         timer.resume()
         pingTimer = timer
+    }
+
+    /// The network changed, or this device woke (`NetworkWatch`): the
+    /// connection may be gone without anyone having said so. A ping goes out
+    /// now, and without a sign of life the connection ends in a few seconds.
+    /// Nothing to an attempt still under way, which has a limit of its own.
+    public func checkLink() {
+        queue.async {
+            guard self.greeted, let connection = self.connection, !connection.isClosed else { return }
+            self.pulse.doubt(arrivals: connection.arrivals)
+            self.ping()
+            // The system may have kept the decoder from an app in the background.
+            if let wait = self.keyframes.hurry(now: uptime()) { self.requestKeyframe(after: wait) }
+        }
+    }
+
+    private func ping() {
+        guard let connection else { return }
+        clock.slept(sleptSeconds(), now: uptime())
+        pingID &+= 1
+        pulse.pinged(pingID, bulk: connection.bulkBytesSent)
+        connection.send(ClientMessage.ping(id: pingID, clientTime: uptime()))
     }
 
     private func report() {

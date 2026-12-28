@@ -8,8 +8,10 @@
 # "both", and waits for the second Mac to drop; this script stops that mock
 # once "both" is written and starts it again, with the same identity, once
 # the client has dumped "b-down". What the dumps should show: windows of both
-# Macs at once, and the first Mac's window still there while the second is
-# away and after it is back. Then the script connects a third Mac, a fourth
+# Macs at once; in "b-down" the same three windows in the same places, the
+# second Mac's two with "waiting" true and the first Mac's with false; in
+# "b-back" all three again, none of them waiting, with nothing fetched by the
+# script in between. Then the script connects a third Mac, a fourth
 # that does not answer and a fifth, which is one too many, and leaves the
 # fourth.
 #

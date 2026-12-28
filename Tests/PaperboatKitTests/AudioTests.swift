@@ -22,6 +22,15 @@ final class AudioWireTests: XCTestCase {
         XCTAssertNil(AudioFrameHeader.decode(unknown))
     }
 
+    func testOpusIsNamedInTheHeaderAndOffered() {
+        let header = AudioFrameHeader(seq: 7, captureTime: 8, sampleRate: 48000, channels: 2, codec: .opus)
+        let decoded = AudioFrameHeader.decode(header.encoded(with: Data([1, 2, 3])))
+        XCTAssertEqual(decoded?.0, header)
+        XCTAssertEqual(decoded?.1, Data([1, 2, 3]))
+        // What travels: a host of another version must read the same.
+        XCTAssertEqual(AudioFrameHeader.Codec.playable.map(\.rawValue), [1])
+    }
+
     func testAudioMessageRoundTrip() throws {
         let data = try JSONEncoder().encode(ClientMessage.audio(enabled: false))
         guard case .audio(let enabled) = try JSONDecoder().decode(ClientMessage.self, from: data) else {
@@ -89,6 +98,149 @@ final class PCMTests: XCTestCase {
     }
 }
 
+final class SoundBacklogTests: XCTestCase {
+    func testNothingWaitingIsNeverLate() {
+        var backlog = SoundBacklog()
+        XCTAssertFalse(backlog.isLate(at: 100))
+        // A fast link: each piece is gone before the next one comes.
+        for piece in 0..<100 {
+            let now = Double(piece) * 0.02
+            XCTAssertFalse(backlog.isLate(at: now))
+            backlog.handedOver(at: now)
+            backlog.gone()
+        }
+        XCTAssertFalse(backlog.isLate(at: 1000))
+    }
+
+    func testLateOnceTheOldestPieceWaitsTooLong() {
+        var backlog = SoundBacklog()
+        backlog.handedOver(at: 10)
+        backlog.handedOver(at: 10.3)
+        XCTAssertFalse(backlog.isLate(at: 10.3))
+        XCTAssertTrue(backlog.isLate(at: 10.5))
+        // The link moves again: now the second piece is the oldest.
+        backlog.gone()
+        XCTAssertFalse(backlog.isLate(at: 10.5))
+        XCTAssertTrue(backlog.isLate(at: 10.8))
+        backlog.gone()
+        XCTAssertFalse(backlog.isLate(at: 10.8))
+        backlog.gone()
+        XCTAssertFalse(backlog.isLate(at: 10.8))
+    }
+}
+
+final class SoundCodecTests: XCTestCase {
+    /// `count` pieces of a tone, `frames` long each, the same on every channel.
+    private func pieces(_ count: Int, frames: Int, frequency: Double = 440, rate: Double = 48000,
+                        channels: Int = 2) -> [Data] {
+        var tone = ToneGenerator(frequency: frequency, amplitude: 0.25, sampleRate: rate)
+        return (0..<count).map { _ in
+            let samples = tone.next(frames).flatMap { [Float](repeating: $0, count: channels) }
+            return samples.withUnsafeBufferPointer { PCM.s16(from: [$0], channels: channels)! }
+        }
+    }
+
+    func testAToneSurvivesAtTheRateOfTheLink() throws {
+        let encoder = try XCTUnwrap(SoundEncoder(channels: 2))
+        let decoder = try XCTUnwrap(SoundDecoder(channels: 2))
+        var meter = AudioMeter()
+        var bytes = 0, packets = 0
+        // Two seconds, in pieces that do not match the packets.
+        for (index, piece) in pieces(94, frames: 1024).enumerated() {
+            let captured = 5 + Double(index) * 1024 / 48000
+            for packet in try XCTUnwrap(encoder.encode(piece, sampleRate: 48000, captured: captured)) {
+                // Each packet names the time of its own first sample.
+                XCTAssertEqual(packet.captured, 5 + Double(packets) * 0.02, accuracy: 0.0001)
+                packets += 1
+                bytes += packet.data.count
+                meter.add(s16: try XCTUnwrap(decoder.decode(packet.data)), channels: 2, sampleRate: 48000)
+            }
+        }
+        XCTAssertEqual(Double(packets), 100, accuracy: 1)
+        XCTAssertEqual(Double(bytes * 8) / (Double(packets) * 0.02), 128_000, accuracy: 30_000)
+        XCTAssertEqual(meter.seconds, 2, accuracy: 0.06)
+        XCTAssertEqual(meter.frequency, 440, accuracy: 5)
+        XCTAssertEqual(meter.rms, 0.25 / 2.0.squareRoot(), accuracy: 0.02)
+    }
+
+    func testOtherRatesAndMonoAreConverted() throws {
+        for (rate, channels, frames) in [(44100.0, 2, 512), (96000.0, 2, 1024), (16000.0, 1, 320)] {
+            let encoder = try XCTUnwrap(SoundEncoder(channels: channels))
+            let decoder = try XCTUnwrap(SoundDecoder(channels: channels))
+            var meter = AudioMeter()
+            let count = Int(rate * 1.5) / frames
+            for piece in pieces(count, frames: frames, rate: rate, channels: channels) {
+                for packet in try XCTUnwrap(encoder.encode(piece, sampleRate: rate, captured: 0)) {
+                    meter.add(s16: try XCTUnwrap(decoder.decode(packet.data)), channels: channels, sampleRate: 48000)
+                }
+            }
+            XCTAssertEqual(meter.seconds, 1.5, accuracy: 0.08, "\(rate) Hz")
+            XCTAssertEqual(meter.frequency, 440, accuracy: 5, "\(rate) Hz")
+        }
+    }
+
+    func testMoreThanTwoChannelsAreLeftToPCM() {
+        XCTAssertNil(SoundEncoder(channels: 6))
+        XCTAssertNil(SoundEncoder(channels: 0))
+        XCTAssertNil(SoundDecoder(channels: 6))
+    }
+
+    func testInvalidCaptureRatesDoNotReachTheConverter() throws {
+        for rate in [Double.nan, .infinity, -.infinity, -1, 0, .leastNonzeroMagnitude, .greatestFiniteMagnitude] {
+            let encoder = try XCTUnwrap(SoundEncoder(channels: 2))
+            XCTAssertNil(encoder.encode(Data(count: 960 * 4), sampleRate: rate, captured: 0))
+        }
+    }
+
+    func testNothingIsLeftOverAfterAPause() throws {
+        let encoder = try XCTUnwrap(SoundEncoder(channels: 2))
+        let decoder = try XCTUnwrap(SoundDecoder(channels: 2))
+        // Ends in the middle of a packet.
+        for piece in pieces(10, frames: 1000) {
+            _ = try XCTUnwrap(encoder.encode(piece, sampleRate: 48000, captured: 1))
+        }
+        encoder.reset()
+        var meter = AudioMeter()
+        let silence = Data(count: 960 * 4)
+        for index in 0..<10 {
+            for packet in try XCTUnwrap(encoder.encode(silence, sampleRate: 48000, captured: 60 + Double(index) * 0.02)) {
+                XCTAssertGreaterThanOrEqual(packet.captured, 59.999)
+                meter.add(s16: try XCTUnwrap(decoder.decode(packet.data)), channels: 2, sampleRate: 48000)
+            }
+        }
+        XCTAssertGreaterThan(meter.received, 0)
+        XCTAssertLessThan(meter.rms, 0.001)
+    }
+
+    func testThePlayerMeasuresWhatItDecodesAndGoesOnAfterABadPacket() throws {
+        let player = AudioPlayer(muted: true, name: "test")
+        let encoder = try XCTUnwrap(SoundEncoder(channels: 2))
+        var seq: UInt32 = 0
+        for piece in pieces(100, frames: 960) {
+            for packet in try XCTUnwrap(encoder.encode(piece, sampleRate: 48000, captured: 0)) {
+                seq += 1
+                let header = AudioFrameHeader(seq: seq, captureTime: 0, sampleRate: 48000, channels: 2, codec: .opus)
+                if seq == 20 { player.receive(header, Data()) }
+                player.receive(header, packet.data)
+            }
+        }
+        let summary = player.summary
+        XCTAssertEqual(summary["frames"] as? Int, Int(seq))
+        XCTAssertEqual(summary["codec"] as? String, "opus")
+        XCTAssertEqual(summary["seconds"] as? Double ?? 0, 2, accuracy: 0.06)
+        XCTAssertEqual(summary["frequency"] as? Double ?? 0, 440, accuracy: 5)
+    }
+
+    func testAnEmptyPieceDoesNotKeepTheOutputOpen() {
+        let player = AudioPlayer(muted: true, name: "test")
+        let header = AudioFrameHeader(seq: 1, captureTime: 0, sampleRate: 48000, channels: 2, codec: .pcm16)
+        player.receive(header, Data())
+        let summary = player.summary
+        XCTAssertEqual(summary["frames"] as? Int, 0)
+        XCTAssertNil(summary["sinceLast"])
+    }
+}
+
 final class JitterBufferTests: XCTestCase {
     func testWaitsForTargetBeforePlaying() {
         var buffer = JitterBuffer<String>(target: 30, limit: 100)
@@ -137,6 +289,19 @@ final class JitterBufferTests: XCTestCase {
         XCTAssertEqual(buffer.queuedFrames, 20)
     }
 
+    func testAChangedTargetCountsFromTheNextStart() {
+        var buffer = JitterBuffer<Int>(target: 20, limit: 100)
+        _ = buffer.push(1, frames: 10)
+        XCTAssertEqual(buffer.push(2, frames: 10).chunks, [1, 2])
+        buffer.target = 30
+        XCTAssertEqual(buffer.push(3, frames: 10).chunks, [3])
+        for _ in 0..<3 { buffer.played() }
+        XCTAssertFalse(buffer.playing)
+        XCTAssertTrue(buffer.push(4, frames: 10).chunks.isEmpty)
+        XCTAssertTrue(buffer.push(5, frames: 10).chunks.isEmpty)
+        XCTAssertEqual(buffer.push(6, frames: 10).chunks, [4, 5, 6])
+    }
+
     func testResetForgetsEverything() {
         var buffer = JitterBuffer<Int>(target: 10, limit: 100)
         _ = buffer.push(1, frames: 10)
@@ -144,6 +309,88 @@ final class JitterBufferTests: XCTestCase {
         XCTAssertFalse(buffer.playing)
         XCTAssertEqual(buffer.queuedFrames, 0)
         XCTAssertTrue(buffer.push(2, frames: 5).chunks.isEmpty)
+    }
+}
+
+final class BufferTargetTests: XCTestCase {
+    /// A sender's sound in pieces of 20 ms, captured on a clock 1000 s ahead.
+    private struct Sound {
+        var target = BufferTarget()
+        var now = 0.0
+
+        mutating func play(_ seconds: Double) {
+            for _ in 0..<Int((seconds / 0.02).rounded()) {
+                target.arrived(at: now, captured: 1000 + now, duration: 0.02)
+                now += 0.02
+            }
+        }
+
+        /// The next piece comes `late` seconds after the queue ran dry.
+        mutating func runShort(_ late: Double) {
+            target.ranDry(at: now)
+            target.arrived(at: now + late, captured: 1000 + now, duration: 0.02)
+            now += 0.02
+        }
+
+        /// The sound ends, the queue drains, and another begins.
+        mutating func pause(_ seconds: Double) {
+            target.ranDry(at: now + 0.06)
+            now += seconds
+        }
+    }
+
+    func testASteadyLinkKeepsTheShortestWait() {
+        var sound = Sound()
+        sound.play(200)
+        XCTAssertEqual(sound.target.seconds, 0.06)
+    }
+
+    func testTheEndOfASoundIsNoGap() {
+        var sound = Sound()
+        for length in [0.1, 0.5, 5, 60] {
+            sound.play(1)
+            sound.pause(length)
+        }
+        sound.play(1)
+        XCTAssertEqual(sound.target.seconds, 0.06)
+    }
+
+    func testAGapInTheMiddleOfASoundGrowsItByWhatWasMissing() {
+        var sound = Sound()
+        sound.play(1)
+        sound.runShort(0.05)
+        XCTAssertEqual(sound.target.seconds, 0.13, accuracy: 0.0001)
+        sound.runShort(0.04)
+        XCTAssertEqual(sound.target.seconds, 0.18, accuracy: 0.0001)
+        // Never beyond the most.
+        sound.runShort(0.001)
+        XCTAssertEqual(sound.target.seconds, 0.18, accuracy: 0.0001)
+    }
+
+    func testAGapNoWaitWouldCoverChangesNothing() {
+        var sound = Sound()
+        sound.play(1)
+        sound.runShort(0.5)
+        XCTAssertEqual(sound.target.seconds, 0.06)
+    }
+
+    func testItShrinksAStepAfterEachMinuteOfSoundWithoutAGap() {
+        var sound = Sound()
+        sound.play(1)
+        sound.runShort(0.05)
+        sound.play(59)
+        XCTAssertEqual(sound.target.seconds, 0.13, accuracy: 0.0001)
+        // Another gap: the minute starts over.
+        sound.runShort(0.001)
+        XCTAssertEqual(sound.target.seconds, 0.151, accuracy: 0.0001)
+        sound.play(59)
+        XCTAssertEqual(sound.target.seconds, 0.151, accuracy: 0.0001)
+        sound.play(2)
+        XCTAssertEqual(sound.target.seconds, 0.111, accuracy: 0.0001)
+        sound.play(61)
+        XCTAssertEqual(sound.target.seconds, 0.071, accuracy: 0.0001)
+        sound.play(200)
+        XCTAssertEqual(sound.target.seconds, 0.06)
     }
 }
 

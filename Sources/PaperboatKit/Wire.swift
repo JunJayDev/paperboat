@@ -135,7 +135,15 @@ public final class PaperboatConnection {
     private let queue: DispatchQueue
     private let lock = NSLock()
     private var queuedBytes = 0
+    private var queuedVideoBytes = 0
+    private var videoBytes = 0
+    private var codec = AudioFrameHeader.Codec.pcm16
+    private var peer: String?
     private var closed = false
+    private var received = 0
+    private var bulkBytes = 0
+    /// Connection's queue: the frame being received, as far as it is here.
+    private var body = Data()
 
     /// Called on the connection queue.
     public var onReady: (() -> Void)?
@@ -159,9 +167,50 @@ public final class PaperboatConnection {
         return queuedBytes
     }
 
+    /// Payload bytes of `.video` frames sent on this connection so far, the
+    /// count `ClientMessage.videoReceived` answers.
+    public var videoBytesSent: Int {
+        lock.lock(); defer { lock.unlock() }
+        return videoBytes
+    }
+
+    /// The part of `videoBytesSent` the network stack has not taken yet.
+    /// A file going out must not look like pictures getting through.
+    public var pendingVideoBytes: Int {
+        lock.lock(); defer { lock.unlock() }
+        return queuedVideoBytes
+    }
+
+    /// How sound for the other end is encoded, agreed on in the hello.
+    public var soundCodec: AudioFrameHeader.Codec {
+        get { lock.lock(); defer { lock.unlock() }; return codec }
+        set { lock.lock(); codec = newValue; lock.unlock() }
+    }
+
+    /// The id of the device at the other end (`Hello.device`), once known.
+    public var device: String? {
+        get { lock.lock(); defer { lock.unlock() }; return peer }
+        set { lock.lock(); peer = newValue; lock.unlock() }
+    }
+
+    /// Grows with everything that arrives, part of a frame too: a large one
+    /// takes seconds over a slow link, and each piece shows the other end is
+    /// there (`LinkPulse`).
+    public var arrivals: Int {
+        lock.lock(); defer { lock.unlock() }
+        return received
+    }
+
+    /// Bytes of large frames other than pictures (files, above all) sent so
+    /// far: what is sent after them has to wait for them.
+    public var bulkBytesSent: Int {
+        lock.lock(); defer { lock.unlock() }
+        return bulkBytes
+    }
+
     public func start() {
         nw.stateUpdateHandler = { [weak self] state in
-            guard let self else { return }
+            guard let self, !self.isClosed else { return }
             switch state {
             case .ready:
                 self.onReady?()
@@ -182,6 +231,12 @@ public final class PaperboatConnection {
 
     public func cancel() {
         nw.cancel()
+    }
+
+    /// Connection's queue. Ends it as if the network had failed with `error`:
+    /// for whoever finds out first that it is gone.
+    public func end(_ error: Error) {
+        finish(error)
     }
 
     /// Closes once what was sent so far has gone out: for a last word before
@@ -220,11 +275,20 @@ public final class PaperboatConnection {
         frame.append(kind.rawValue)
         frame.append(payload)
         let count = frame.count
-        lock.lock(); queuedBytes += count; lock.unlock()
+        let picture = kind == .video ? payload.count : 0
+        lock.lock()
+        queuedBytes += count
+        queuedVideoBytes += picture
+        videoBytes += picture
+        if kind != .video, payload.count >= Self.bulk { bulkBytes += count }
+        lock.unlock()
         nw.send(content: frame, completion: .contentProcessed { [weak self] _ in
             sent?()
             guard let self else { return }
-            self.lock.lock(); self.queuedBytes -= count; self.lock.unlock()
+            self.lock.lock()
+            self.queuedBytes -= count
+            self.queuedVideoBytes -= picture
+            self.lock.unlock()
         })
     }
 
@@ -238,8 +302,9 @@ public final class PaperboatConnection {
 
     private func receiveHeader() {
         nw.receive(minimumIncompleteLength: 5, maximumLength: 5) { [weak self] data, _, _, error in
-            guard let self else { return }
+            guard let self, !self.isClosed else { return }
             guard let data, data.count == 5 else { return self.finish(error) }
+            self.arrived()
             let length = data.withUnsafeBytes { Int(UInt32(bigEndian: $0.loadUnaligned(as: UInt32.self))) }
             guard let kind = FrameKind(rawValue: data[data.startIndex + 4]) else {
                 return self.finish(WireError.unknownKind(data[data.startIndex + 4]))
@@ -254,14 +319,37 @@ public final class PaperboatConnection {
         }
     }
 
+    /// In pieces as they come, so that `arrivals` grows while a large frame
+    /// is on its way.
     private func receiveBody(_ kind: FrameKind, _ length: Int) {
-        nw.receive(minimumIncompleteLength: length, maximumLength: length) { [weak self] data, _, _, error in
-            guard let self else { return }
-            guard let data, data.count == length else { return self.finish(error) }
-            self.onFrame?(kind, data)
+        let left = length - body.count
+        nw.receive(minimumIncompleteLength: min(left, Self.piece), maximumLength: left) { [weak self] data, _, _, error in
+            guard let self, !self.isClosed else { return }
+            guard let data, !data.isEmpty else { return self.finish(error) }
+            self.arrived()
+            // Most frames come whole, and are passed on without a copy.
+            if self.body.isEmpty, data.count == length {
+                self.onFrame?(kind, data)
+                return self.receiveHeader()
+            }
+            self.body.append(data)
+            guard self.body.count >= length else { return self.receiveBody(kind, length) }
+            let whole = self.body
+            self.body = Data()
+            self.onFrame?(kind, whole)
             self.receiveHeader()
         }
     }
+
+    private func arrived() {
+        lock.lock(); received += 1; lock.unlock()
+    }
+
+    /// The least to wait for of a frame that is larger.
+    private static let piece = 32 << 10
+    /// A frame this large is bulk; input and the microphone's sound are far
+    /// smaller.
+    private static let bulk = 16 << 10
 }
 
 // MARK: - Binary helpers

@@ -5,6 +5,12 @@ public struct AudioFrameHeader: Equatable {
     public enum Codec: UInt8 {
         /// Signed 16-bit little-endian samples, channels interleaved.
         case pcm16 = 0
+        /// One Opus packet of 20 ms, at 48 kHz (`SoundEncoder`).
+        case opus = 1
+
+        /// The codecs besides `pcm16` this build can play, best first
+        /// (`Hello.soundCodecs`).
+        public static let playable: [Codec] = [.opus]
     }
 
     public var seq: UInt32
@@ -49,7 +55,8 @@ public struct AudioFrameHeader: Equatable {
 }
 
 /// Between the float samples both ends work with and the 16-bit samples that
-/// travel. Uncompressed sound is about 1.5 Mbit/s, small next to the picture.
+/// travel. Uncompressed sound is about 1.5 Mbit/s, small next to the picture
+/// on a local network; over a tunnel it travels as Opus (`SoundEncoder`).
 public enum PCM {
     /// Float samples to interleaved signed 16-bit little-endian. `planes` is
     /// either one buffer per channel, or a single buffer with the channels
@@ -103,6 +110,40 @@ public enum PCM {
     }
 }
 
+/// Whether sound about to be sent would come too late, told from how long the
+/// sound before it waits for its turn on the connection: every picture ahead
+/// of it and the speed of the link are in that already.
+///
+/// Late sound is worth nothing, and it must not hold up the picture. A client
+/// holds 0.25 s of sound at most and skips ahead when more comes at once, so
+/// what has waited longer than `limit` would only be skipped there. On a fast
+/// link nothing waits that long, however much is on its way.
+public struct SoundBacklog {
+    public static let limit = 0.4
+
+    /// When each piece still waiting was handed to the connection, oldest
+    /// first; they leave in that order.
+    private var waiting: [Double] = []
+
+    public init() {}
+
+    /// Whether to drop a piece rather than send it at `now` (seconds, from
+    /// any steady clock).
+    public func isLate(at now: Double) -> Bool {
+        guard let oldest = waiting.first else { return false }
+        return now - oldest > Self.limit
+    }
+
+    public mutating func handedOver(at now: Double) {
+        waiting.append(now)
+    }
+
+    /// The oldest piece has gone out.
+    public mutating func gone() {
+        if !waiting.isEmpty { waiting.removeFirst() }
+    }
+}
+
 /// Decides when sound is played, so that it neither stutters nor lags.
 ///
 /// Sound arrives in pieces, some a little early, some late; the output takes
@@ -124,7 +165,9 @@ public struct JitterBuffer<Chunk> {
         public var chunks: [Chunk] = []
     }
 
-    public let target: Int
+    /// May change at any time (`BufferTarget`): it counts from the next start
+    /// of playback, or the next drop.
+    public var target: Int
     public let limit: Int
     public private(set) var playing = false
     /// Times the queue ran dry while playing, the natural end of a sound
@@ -173,6 +216,67 @@ public struct JitterBuffer<Chunk> {
         queue = []
         queuedFrames = 0
         playing = false
+    }
+}
+
+/// How much sound to gather before playing it (`JitterBuffer.target`): as
+/// little as a steady link needs, and more once this one has shown that it is
+/// not steady.
+///
+/// It grows when the queue ran dry in the middle of a sound, by as much as was
+/// missing. The end of a sound drains the queue just the same; the two are
+/// told apart by the next piece, which in the middle of a sound was captured
+/// right after the one before. After a minute of sound without such a gap it
+/// shrinks a step, which counts from the next start of playback: taking the
+/// wait out of a sound that plays would be heard.
+public struct BufferTarget {
+    public static let least = 0.06
+    /// Sound behind the picture is put up with to about 0.185 s (ITU-R
+    /// BT.1359), and this much leaves room below the 0.25 s that may wait.
+    public static let most = 0.18
+    /// Added to what was missing: the length of a usual piece.
+    static let margin = 0.02
+    static let step = 0.04
+    static let calmTime = 60.0
+    /// How far apart two pieces of one sound may be captured. Less than
+    /// `least`: a pause any shorter does not drain the queue.
+    static let sameSound = 0.03
+
+    /// Seconds of sound to gather.
+    public private(set) var seconds = BufferTarget.least
+    /// Seconds of sound since it last ran short, or last shrank.
+    private var calm = 0.0
+    /// When the last piece ends, on the sender's clock.
+    private var lastEnd: Double?
+    /// When the queue ran dry, if it has and nothing came since.
+    private var dryAt: Double?
+
+    public init() {}
+
+    /// The output has played all there was.
+    public mutating func ranDry(at now: Double) {
+        dryAt = now
+    }
+
+    /// A piece arrived, `duration` seconds long, its first sample captured at
+    /// `captured` on the sender's clock. To be called before it is queued.
+    public mutating func arrived(at now: Double, captured: Double, duration: Double) {
+        defer {
+            lastEnd = captured + duration
+            dryAt = nil
+        }
+        if let dryAt, let lastEnd, captured - lastEnd < Self.sameSound {
+            calm = 0
+            // A gap longer than the longest wait would be heard anyway:
+            // nothing is gained by making every sound later for it.
+            let needed = seconds + max(0, now - dryAt)
+            if needed <= Self.most { seconds = min(Self.most, needed + Self.margin) }
+            return
+        }
+        calm += duration
+        guard calm >= Self.calmTime else { return }
+        calm = 0
+        seconds = max(Self.least, seconds - Self.step)
     }
 }
 

@@ -39,6 +39,11 @@ final class SlowLink {
     deinit { timer?.cancel() }
 
     var pendingBytes: Int { waitingBytes }
+    /// Those of pictures, which `PaperboatConnection.videoBytesSent` does not
+    /// count yet.
+    var pendingVideoBytes: Int {
+        waiting.reduce(0) { $1.kind == .video ? $0 + $1.payload.count : $0 }
+    }
 
     func send(_ kind: FrameKind, _ payload: Data) {
         waiting.append((kind, payload))

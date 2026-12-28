@@ -190,13 +190,23 @@ public final class HostDirectory {
     /// the first that is the Mac with this id; nil when none is within
     /// `timeout`. For a device that knows a Mac under several names (at
     /// home, on Tailscale) and cannot know which one works where it is now.
+    /// When the way over Tailscale answers first, one on the local network
+    /// has a moment more (`nearGrace`) to answer too, and is preferred.
     public func locate(id: String, among addresses: [String], timeout: TimeInterval = 3,
                        pairingEndpoint: (String) -> (host: String, port: UInt16) = { ($0, Paperboat.pairingPort) },
                        completion: @escaping (String?) -> Void) {
         var waiting = addresses.count
+        var best: String?
         var answered = false
-        guard waiting > 0 else { return completion(nil) }
+        // A made-up network has nobody to ask.
+        guard waiting > 0, !made else { return completion(nil) }
         var asking: [HostProbe] = []
+        func answer() {
+            guard !answered else { return }
+            answered = true
+            probes.removeAll { probe in asking.contains { $0 === probe } }
+            completion(best)
+        }
         for address in addresses {
             let endpoint = pairingEndpoint(address)
             let probe = HostProbe(host: endpoint.host, port: endpoint.port)
@@ -206,16 +216,43 @@ public final class HostDirectory {
                 waiting -= 1
                 guard !answered else { return }
                 if identity?.id == id {
-                    answered = true
                     self?.remember(address: address, id: id)
-                    self?.probes.removeAll { probe in asking.contains { $0 === probe } }
-                    completion(address)
-                } else if waiting == 0 {
-                    self?.probes.removeAll { probe in asking.contains { $0 === probe } }
-                    completion(nil)
+                    if Self.isNear(address) {
+                        best = address
+                        return answer()
+                    }
+                    if best == nil {
+                        best = address
+                        DispatchQueue.main.asyncAfter(deadline: .now() + Self.nearGrace) { answer() }
+                    }
                 }
+                if waiting == 0 { answer() }
             }
         }
+    }
+
+    /// How much later the local network may answer and still be preferred.
+    static let nearGrace = 0.25
+
+    /// Whether `address` is one on the local network or at the end of a
+    /// cable, as far as it shows: not one of Tailscale's, nor a bare name,
+    /// which only Tailscale's own name service answers to.
+    static func isNear(_ address: String) -> Bool {
+        let address = Discovery.normalized(address)
+        return !TailscaleLink.owns(address) && (address.contains(".") || address.contains(":") || address == "localhost")
+    }
+
+    /// Every address the Mac at `address` may answer at now: that one, where
+    /// it is seen on this network or over Tailscale, and those learnt
+    /// earlier. Just `address` for a Mac that never said who it is.
+    public func candidates(for address: String) -> [String] {
+        guard let id = hostID(for: address) else { return [address] }
+        var all = [address]
+        all += (found + reachable).filter { $0.id == id }.map(\.address)
+        all += addresses(for: id)
+        var seen = Set<String>()
+        // Old numbers pile up over the years; the ones seen now come first.
+        return Array(all.filter { seen.insert(Discovery.normalized($0)).inserted }.prefix(8))
     }
 
     /// Another address of the Mac at `address`, when it is seen under one:
