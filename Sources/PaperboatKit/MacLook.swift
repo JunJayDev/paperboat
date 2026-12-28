@@ -27,6 +27,8 @@ public enum MacLook {
     public static let warning = Color(nsColor: .systemOrange)
 
     public static let cardCorner: CGFloat = 14
+    /// A low field, one row high.
+    public static let rowCorner: CGFloat = 11
     /// A Mac window's own corners, at the size of a picture of it.
     public static let windowCorner: CGFloat = 8
 
@@ -91,19 +93,16 @@ public struct Badge: View {
     }
 }
 
-/// A small "?" that opens a popover with what does not belong on the screen
-/// itself: setup steps, what a state means, where else to look.
-public struct HelpButton<Content: View>: View {
-    @Binding var isPresented: Bool
-    let content: Content
+/// A small "?": the support page, which has the setup questions.
+public struct HelpButton: View {
+    let action: () -> Void
 
-    public init(isPresented: Binding<Bool>, @ViewBuilder content: () -> Content) {
-        _isPresented = isPresented
-        self.content = content()
+    public init(action: @escaping () -> Void) {
+        self.action = action
     }
 
     public var body: some View {
-        Button { isPresented.toggle() } label: {
+        Button(action: action) {
             Image(systemName: "questionmark.circle")
                 .font(.system(size: 16, weight: .regular))
                 .foregroundStyle(.secondary)
@@ -111,44 +110,17 @@ public struct HelpButton<Content: View>: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(Text(verbatim: "?"))
-        .popover(isPresented: $isPresented, arrowEdge: .bottom) {
-            VStack(alignment: .leading, spacing: 10) { content }
-                .font(.callout)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(16)
-                .frame(width: 300, alignment: .leading)
-        }
-    }
-}
-
-/// One fact in a help popover: a symbol and a sentence or two.
-public struct HelpLine: View {
-    let symbol: String
-    let text: String
-
-    public init(_ symbol: String, _ text: String) {
-        self.symbol = symbol
-        self.text = text
-    }
-
-    public var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Image(systemName: symbol)
-                .foregroundStyle(MacLook.accent)
-                .frame(width: 16)
-            Text(text)
-                .fixedSize(horizontal: false, vertical: true)
-        }
+        .accessibilityLabel(L("访问 Paperboat 支持页面", "Paperboat Support"))
+        .help(L("访问 Paperboat 支持页面", "Paperboat Support"))
     }
 }
 
 public extension View {
     /// The surface cards share.
-    func cardSurface(highlighted: Bool = false) -> some View {
-        background(MacLook.surface, in: RoundedRectangle(cornerRadius: MacLook.cardCorner, style: .continuous))
+    func cardSurface(highlighted: Bool = false, corner: CGFloat = MacLook.cardCorner) -> some View {
+        background(MacLook.surface, in: RoundedRectangle(cornerRadius: corner, style: .continuous))
             .overlay {
-                RoundedRectangle(cornerRadius: MacLook.cardCorner, style: .continuous)
+                RoundedRectangle(cornerRadius: corner, style: .continuous)
                     .strokeBorder(highlighted ? AnyShapeStyle(MacLook.accent.opacity(0.6)) : AnyShapeStyle(MacLook.hairline),
                                   lineWidth: highlighted ? 1.5 : 1)
             }

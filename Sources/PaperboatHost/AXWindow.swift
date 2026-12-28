@@ -35,7 +35,9 @@ struct AXWindow {
             guard !silent else { return nil }
             var value: CFTypeRef?
             let result = AXUIElementCopyAttributeValue(element, name as CFString, &value)
-            if result == .cannotComplete { silent = true }
+            // Too busy to answer, or failing at the list: not an app without
+            // windows.
+            if result == .cannotComplete || (result == .failure && name == kAXWindowsAttribute) { silent = true }
             return result == .success ? value as? T : nil
         }
         let app = AXUIElementCreateApplication(pid)
@@ -43,8 +45,11 @@ struct AXWindow {
         let elements: [AXUIElement] = value(app, kAXWindowsAttribute) ?? []
         let facts = elements.compactMap { element -> Facts? in
             AXUIElementSetMessagingTimeout(element, patience)
-            let window = AXWindow(element: element, pid: pid)
-            guard !silent, let id = window.windowID,
+            guard !silent else { return nil }
+            var id: CGWindowID = 0
+            let known = _AXUIElementGetWindow(element, &id)
+            if known == .cannotComplete { silent = true }
+            guard known == .success, id != 0,
                   let subrole: String = value(element, kAXSubroleAttribute),
                   subrole == kAXStandardWindowSubrole as String || subrole == kAXDialogSubrole as String,
                   let place: AXValue = value(element, kAXPositionAttribute),

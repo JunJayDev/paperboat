@@ -36,7 +36,7 @@ if menu[:1] != [sys.argv[2]]:
 print(f"{sys.argv[1]}: {' | '.join(menu)}")
 print(f"  dock menu: {' | '.join(state['dockMenu'])}")
 EOF
-        for picture in list list-here away away-popover microphone-help bar; do
+        for picture in list list-here away microphone-help bar; do
             [ -f "$dir/$picture.png" ] || echo "missing: $dir/$picture.png" >&2
         done
     done
@@ -62,15 +62,14 @@ if command -v montage > /dev/null; then
     }
     H=first-use/host/APPEARANCE
     sheet host-sheet.png $H/first/window.png $H/screen-waiting/window.png $H/screen-asked/window.png \
-        $H/screen-restart/window.png $H/accessibility-asked/window.png $H/ready/window.png $H/ready-login/window.png \
-        $H/first-help/window-popover.png $H/ready-help/window-popover.png
+        $H/screen-restart/window.png $H/accessibility-asked/window.png $H/ready/window.png $H/ready-login/window.png
     C=first-use/client/APPEARANCE
     sheet client-sheet.png $C/searching/picker-window.png $C/found/picker-window.png $C/screens-found/found-both.png \
         $C/screens-found/tailscale-open.png $C/screens-found/address-open.png $C/none/picker-window.png \
-        $C/paired-not-found/picker-window.png $C/local-network-denied/picker-window.png $C/screens-none/none-help.png \
+        $C/paired-not-found/picker-window.png $C/local-network-denied/picker-window.png \
         $C/screens-none/tailscale-not-installed.png $C/screens-found/connecting.png $C/screens-found/pairing-contacting.png \
         $C/screens-found/pairing-code.png $C/screens-found/failed.png $C/screens-none/failed-none.png $C/screens-found/replaced.png
     sheet list-sheet.png connected-APPEARANCE/list.png connected-APPEARANCE/list-here.png \
-        connected-APPEARANCE/away-popover.png connected-APPEARANCE/microphone-help.png
+        connected-APPEARANCE/away.png connected-APPEARANCE/microphone-help.png
 fi
 echo "language test finished: $ROOT"

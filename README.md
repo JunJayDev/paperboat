@@ -107,6 +107,22 @@ Paperboat Host requests two permissions in System Settings: Screen &amp; System 
 </details>
 
 <details>
+<summary><b>A permission is turned on, but Paperboat Host says it is missing. What now?</b></summary>
+<br>
+
+Screen &amp; System Audio Recording takes effect once you quit and reopen Paperboat Host. If that does not help, the entry in System Settings is an old one: open Privacy &amp; Security, select Paperboat Host in the permission's list, click “−” to remove it, then click Allow in Paperboat Host again.
+
+</details>
+
+<details>
+<summary><b>The other Mac is not in the list. What should I check?</b></summary>
+<br>
+
+The other Mac must be on and awake, with “Share This Mac's Windows” turned on in Paperboat, and both Macs must be on the same network. When macOS asks whether Paperboat may find devices on the local network, click Allow. You can also enter the other Mac's hostname (for example, Mac-mini.local) or IP address yourself.
+
+</details>
+
+<details>
 <summary><b>What does Paperboat know about me, and what leaves my Macs?</b></summary>
 <br>
 

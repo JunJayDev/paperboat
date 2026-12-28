@@ -16,15 +16,14 @@ import PaperboatKit
 ///     {"press": "connect" | "pair" | "cancel" | "takeBack" | "searchAgain"
 ///               | "openLocalNetwork" | "openTailscale" | "checkTailscale"
 ///               | "link" | "shareOn" | "shareOff" | "address" | "tailscale"
-///               | "share" | "help"}
-///                                   what that button does; the last four open
+///               | "share"}
+///                                   what that button does; the last three open
 ///                                   or close the address row, the Tailscale
-///                                   row, the row for sharing this Mac and the
-///                                   "?" popover
+///                                   row and the row for sharing this Mac
 ///     {"press": "choose", "host": "Mac mini"}   a click on that Mac's card
 ///     {"type": "mac-mini.local"}    the address field's text
-///     {"shot": "name"}              the window (and a popover open on it) as
-///                                   name.png, the state as name.json, in --dump
+///     {"shot": "name"}              the window as name.png, the state as
+///                                   name.json, in --dump
 ///     {"quit": true}
 final class PickerTest {
     private let steps: [[String: Any]]
@@ -120,7 +119,6 @@ final class PickerTest {
         case "share": model.showingShare.toggle()
         case "shareOn": model.onShare?(true)
         case "shareOff": model.onShare?(false)
-        case "help": model.showingHelp.toggle()
         case "choose":
             guard let card = model.hostCards.first(where: { $0.host.name == host }) else {
                 return Log.error("picker-test: no card for \(host ?? "nil")")

@@ -158,6 +158,11 @@ if [ "$PAPERBOAT_TAILNET" = 1 ]; then
     sign "$HELPER/Contents/Frameworks/TailscaleKit.framework"
 fi
 sign "$HELPER"
+# macOS keeps the place of a login item from the first time it was turned on,
+# also through turning it off and on again. On a Mac that shared with Ferry
+# (until 0.5.0) that place is Ferry Host.app, and without it Paperboat Host
+# does not start at login: launchd tries every 10 s and gets 78 (EX_CONFIG).
+ln -sfn "Paperboat Host.app" "$APP/Contents/Library/LoginItems/Ferry Host.app"
 mkdir -p "$APP/Contents/Helpers"
 cp "$BIN/PaperboatDockTile" "$APP/Contents/Helpers/PaperboatDockTile"
 sign "$APP/Contents/Helpers/PaperboatDockTile"

@@ -121,6 +121,12 @@ sign "$fw/Versions/B/Updater.app"
 sign "$fw"
 sign "$app" --entitlements Support/Client.entitlements
 codesign --verify --deep --strict "$app"
+# The place where macOS looks for the login item on a Mac that shared with Ferry
+# (Scripts/build.sh).
+if [ ! -x "$app/Contents/Library/LoginItems/Ferry Host.app/Contents/MacOS/PaperboatHost" ]; then
+    echo "package failed: no Ferry Host.app beside Paperboat Host.app; sharing would not start at login on Macs updated from Ferry" >&2
+    exit 1
+fi
 # Paperboat Host is never updated by itself.
 if /usr/libexec/PlistBuddy -c 'Print :SUFeedURL' "$app/Contents/Library/LoginItems/Paperboat Host.app/Contents/Info.plist" >/dev/null 2>&1; then
     echo "Paperboat Host must not have an update feed" >&2

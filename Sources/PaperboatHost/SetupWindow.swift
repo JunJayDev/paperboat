@@ -208,20 +208,12 @@ final class SetupWindow: NSObject, NSWindowDelegate {
     /// For tests: what the Done button, the download link and the "?" do.
     func pressDone() { model.onDone?() }
     func pressLink() { model.onOpenLink?(PaperboatLinks.download) }
-    func toggleHelp() {
-        model.showingHelp.toggle()
-        report()
-    }
+    func pressHelp() { model.onOpenLink?(PaperboatLinks.support) }
 
-    /// For tests: a picture of the window, when it is on screen, and of a
-    /// popover open on it as `<name>-popover.png`.
+    /// For tests: a picture of the window, when it is on screen.
     func shot(to url: URL) {
         guard let window, window.isVisible else { return Log.error("setup-test: no window to capture") }
         WindowShot.write(window, to: url)
-        if let popover = NSApp.windows.first(where: { $0.isVisible && String(describing: type(of: $0)).contains("Popover") }) {
-            let name = url.deletingPathExtension().lastPathComponent + "-popover.png"
-            WindowShot.write(popover, to: url.deletingLastPathComponent().appendingPathComponent(name))
-        }
     }
 
     private func report() {
@@ -232,7 +224,6 @@ final class SetupWindow: NSObject, NSWindowDelegate {
             "ready": facts.ready,
             "loginItem": facts.startsAtLogin,
             "record": system.record.rawValue,
-            "help": model.showingHelp,
             "tailscale": model.tailscale.map { "\($0.status)" } ?? "",
             "rows": HostSetup.rows(facts).map { row -> [String: Any] in
                 ["permission": row.permission.rawValue, "grant": row.grant.rawValue, "asked": row.asked,
@@ -268,7 +259,6 @@ final class SetupModel: ObservableObject {
     /// Permissions asked for in the last `HostSetup.askPatience` seconds:
     /// their row waits for the system before it offers System Settings.
     @Published var waiting: Set<HostSetup.Permission> = []
-    @Published var showingHelp = false
     @Published var tailscale: BuiltInTailscale.Card?
     let computerName: String
     let localHostName: String?
@@ -330,7 +320,7 @@ struct SetupView: View {
         .padding(.bottom, 24)
         .frame(width: 620)
         .overlay(alignment: .topTrailing) {
-            HelpButton(isPresented: $model.showingHelp) { help }
+            HelpButton { model.onOpenLink?(PaperboatLinks.support) }
                 .padding(.top, 12)
                 .padding(.trailing, 14)
         }
@@ -420,23 +410,6 @@ struct SetupView: View {
             }
         }
         .frame(minHeight: 32)
-    }
-
-    @ViewBuilder private var help: some View {
-        if model.facts.ready {
-            if let address = model.localHostName {
-                HelpLine("magnifyingglass", L("如果这台 Mac 未出现在另一台 Mac 的列表中，请在另一台 Mac 上输入 \(address)。", "If this Mac does not appear in the list on the other Mac, enter \(address) there."))
-            }
-            HelpLine("number", L("当两台 Mac 显示相同的六位数字时，在这台 Mac 上点击“允许”即可配对。", "When both Macs show the same six-digit number, click Allow on this Mac to pair them."))
-        } else {
-            HelpLine("lock.shield", L("Paperboat Host 需要这两项权限：一项用于在另一台 Mac 上显示这台 Mac 的窗口，另一项用于让你操作这些窗口。", "Paperboat Host needs both permissions: one to display this Mac's windows on the other Mac, and one to let you work in them."))
-            HelpLine("arrow.clockwise", L("“录屏与系统录音”权限仅在退出并重新打开 Paperboat Host 后才会生效。", "Screen & System Audio Recording takes effect only after you quit and reopen Paperboat Host."))
-            HelpLine("gearshape", L("如果点击“允许”后 macOS 未弹出提示，请前往“系统设置”→“隐私与安全性”打开 Paperboat Host。", "If macOS does not show a prompt after clicking Allow, turn on Paperboat Host in System Settings → Privacy & Security."))
-            HelpLine("minus.circle", L("如果“系统设置”中已打开 Paperboat Host，但此处仍提示缺少权限，可能是更新或移动 Paperboat 后列表中仍是旧条目。请在列表中选中 Paperboat Host，点按“−”移除，再返回此处点按“允许”。", "If Paperboat Host is already turned on in System Settings but still shows as missing, the entry may be outdated after updating or moving Paperboat. Select Paperboat Host in the list, click “−” to remove it, then return here and click “Allow”."))
-        }
-        HelpLine("network", L("macOS 还会询问是否允许 Paperboat Host 查找本地网络上的设备。请点击允许，否则这台 Mac 不会出现在另一台 Mac 的列表中。", "macOS will also ask whether Paperboat Host can find devices on the local network. Allow it so this Mac appears in the list on the other Mac."))
-        Link(L("访问 Paperboat 支持页面", "Paperboat Support"), destination: PaperboatLinks.support)
-            .foregroundStyle(MacLook.accent)
     }
 }
 
@@ -739,7 +712,7 @@ final class RealSetup: SetupSystem {
 /// would do. The window's state goes to `<dir>/state.json` at each check, and
 /// `<dir>/command.json`, `{"seq": 1, "press": "…"}`, presses a button: a
 /// permission's name, `relaunch`, `login`, `done`, `link`, `help` (the
-/// "?" popover, open or closed) or `menu` (the menu's item). A row's `shows`
+/// "?") or `menu` (the menu's item). A row's `shows`
 /// in `state.json` says what its button area shows: `allow`, `waiting` (just
 /// asked, for `HostSetup.askPatience`), `openSettings`, `reopen`, `allowed`.
 /// `{"seq": 2, "press": "shot", "name": "x"}` captures the window into
@@ -864,7 +837,7 @@ final class MadeUpSetup: SetupSystem {
                 case "menu": menu()
                 case "done": window.pressDone()
                 case "link": window.pressLink()
-                case "help": window.toggleHelp()
+                case "help": window.pressHelp()
                 case "login": window.setLoginItem(!facts.startsAtLogin)
                 case "relaunch": window.perform(.relaunch)
                 default:

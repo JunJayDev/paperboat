@@ -156,8 +156,6 @@ final class PickerModel: ObservableObject {
     @Published var tailscaleHasApp = true
     /// The connected Mac can also be reached when this one is elsewhere.
     @Published var reachableFromAnywhere = false
-    /// The explanation of that is open.
-    @Published var showingAway = false
     /// The rows under the list of Macs that are open: typing an address,
     /// and the way to a Mac on another network.
     @Published var showingAddress = false
@@ -171,8 +169,6 @@ final class PickerModel: ObservableObject {
     /// not known, or not sharing).
     @Published var sharingIssue: String?
     @Published var sharingReady: Bool?
-    /// The "?" popovers.
-    @Published var showingHelp = false
 
     /// What the list says about this Mac's microphone, which apps on the
     /// other Mac can record from.
@@ -211,6 +207,8 @@ final class PickerModel: ObservableObject {
     var onDisconnectMac: ((Int) -> Void)?
     /// Shows the list of Macs, to connect another one.
     var onAddMac: (() -> Void)?
+    /// The list of Macs, with its row on Tailscale open.
+    var onShowAway: (() -> Void)?
     var onPair: ((String) -> Void)?
     var onCancelPairing: (() -> Void)?
     /// Opens the Tailscale app, or the page to get it from.
@@ -384,6 +382,7 @@ struct PickerView: View {
                     }
                     .help(MacsCopy.back)
                 }
+                if #available(macOS 26.0, *) { ToolbarSpacer(.flexible) }
                 ToolbarItem(placement: .automatic) { SettingsMenu(model: model) }
             } else if model.status == .ready {
                 // The connected Mac's name, its windows' count and a ⌄: a
@@ -408,10 +407,11 @@ struct PickerView: View {
                     .fixedSize()
                     .help(L("连接或断开 Mac", "Connect or Disconnect Macs"))
                 }
-                // What the hidden title used to fill: the list's buttons stay
-                // at the right end.
+                // What the hidden title used to fill: the buttons stay at the
+                // right end, here and on the other screens.
                 if #available(macOS 26.0, *) { ToolbarSpacer(.flexible) }
             } else {
+                if #available(macOS 26.0, *) { ToolbarSpacer(.flexible) }
                 ToolbarItem(placement: .automatic) { SettingsMenu(model: model) }
             }
         }
@@ -701,24 +701,11 @@ private struct Chooser: View {
                         Button(L("重新查找", "Search Again")) { model.onSearchAgain?() }
                             .buttonStyle(.prominent)
                             .keyboardShortcut(.defaultAction)
-                        HelpButton(isPresented: $model.showingHelp) { noneHelp }
+                        HelpButton { model.onOpenLink?(PaperboatLinks.support) }
                     }
                 }
             }
         }
-    }
-
-    @ViewBuilder private var noneHelp: some View {
-        if model.guide == .notFound {
-            HelpLine("power", L("已配对的 Mac 必须保持开机和唤醒状态，并已打开窗口共享。", "The paired Mac must be on, awake, and sharing its windows."))
-        } else {
-            HelpLine("arrow.down.circle", L("请在你想使用其窗口的 Mac 上安装 Paperboat，并打开“共享这台 Mac 的窗口”。", "Install Paperboat on the Mac whose windows you want to use, then turn on “Share This Mac’s Windows”."))
-        }
-        HelpLine("wifi", L("两台 Mac 必须位于同一网络。如需连接位于其他网络的 Mac，请使用下方的 Tailscale。", "Both Macs must be on the same network. For a Mac on another network, use Tailscale below."))
-        HelpLine("keyboard", L("你也可以输入另一台 Mac 的主机名（例如 Mac-mini.local）或 IP 地址。", "You can also enter the other Mac's hostname (for example, Mac-mini.local) or IP address."))
-        Button(L("访问 Paperboat 支持页面", "Paperboat Support")) { model.onOpenLink?(PaperboatLinks.support) }
-            .buttonStyle(.plain)
-            .foregroundStyle(MacLook.accent)
     }
 }
 
@@ -1167,13 +1154,14 @@ private struct WindowList: View {
 
     /// One measure for the edges and one for the space between things, so
     /// the search field and the cards share their edges and every gap is
-    /// the same (the owner, 2026-11-26: gaps of all sizes).
-    static let gutter: CGFloat = 20
-    /// Every space from top to bottom: above and below the search field,
-    /// between cards, between a row of pictures and the next.
-    static let gap: CGFloat = 16
-    /// A row in a list card, the app's own row too.
-    static let rowHeight: CGFloat = 30
+    /// the same (the owner, 2026-11-26: gaps of all sizes; 2026-12-28: much
+    /// smaller ones).
+    static let gutter: CGFloat = 12
+    /// Every space from top to bottom: under the search field, between a row
+    /// of pictures and the next.
+    static let gap: CGFloat = 10
+    /// A row of the list view, a window's or an app's.
+    static let rowHeight: CGFloat = 34
     private static let windowColumn = GridItem(.adaptive(minimum: 140, maximum: 240), spacing: gutter, alignment: .top)
     private static let tileColumn = GridItem(.adaptive(minimum: 84, maximum: 120), spacing: 8, alignment: .top)
     private static let appColumn = GridItem(.adaptive(minimum: 200), spacing: 0)
@@ -1223,8 +1211,8 @@ private struct WindowList: View {
                     .disabled(searching)
                 }
             }
+                // The title bar has room of its own under its buttons.
                 .padding(.horizontal, Self.gutter)
-                .padding(.top, Self.gap)
                 .padding(.bottom, Self.gap)
             ScrollViewReader { proxy in
                 ZStack {
@@ -1294,7 +1282,7 @@ private struct WindowList: View {
                                     .font(.system(size: 12))
                                     .foregroundStyle(.secondary)
                                     .frame(maxWidth: .infinity, alignment: .leading)
-                                    .padding(.horizontal, WindowRow.cardPadding + WindowRow.inset)
+                                    .padding(.horizontal, WindowRow.inset)
                             }
                         }
                         if !section.windows.isEmpty {
@@ -1334,47 +1322,24 @@ private struct WindowList: View {
         }
     }
 
-    /// Each app a card: its icon and name, then a row per window.
+    /// A row per window, all alike and without boxes, an app's windows one
+    /// after another (the owner's choice, 2026-12-28, over a card per app).
     private func list(_ shown: [WindowInfo], of group: PickerModel.MacGroup) -> some View {
-        var groups: [[WindowInfo]] = []
-        for window in shown {
-            if groups.last?.first?.pid == window.pid { groups[groups.count - 1].append(window) } else { groups.append([window]) }
-        }
-        // The app's row and its windows' rows are the same height, inside
-        // the same inset, so the card has one rhythm top to bottom.
-        return LazyVStack(spacing: Self.gap) {
-            ForEach(groups, id: \.first!.pid) { windows in
-                VStack(spacing: 0) {
-                    HStack(spacing: 8) {
-                        if let icon = group.icons[windows[0].pid] {
-                            Image(nsImage: icon).resizable().frame(width: 18, height: 18)
-                        }
-                        Text(windows[0].app)
-                            .font(.system(size: 13, weight: .semibold))
-                            .lineLimit(1)
-                        Spacer(minLength: 0)
-                    }
-                    .padding(.horizontal, WindowRow.inset)
-                    .frame(height: Self.rowHeight)
-                    ForEach(windows) { window in
-                        let key = WindowKey(mac: group.id, id: window.id)
-                        WindowRow(window: window, busy: model.pulling == key,
-                                  action: { model.onPull?(group.id, window) },
-                                  release: { model.onRelease?(group.id, window) })
-                            .pickerMatch(.window(key), selection: selection)
-                            .transition(.opacity)
-                    }
-                }
-                .padding(WindowRow.cardPadding)
-                .cardSurface()
-                .transition(.opacity)
+        LazyVStack(spacing: 0) {
+            ForEach(shown) { window in
+                let key = WindowKey(mac: group.id, id: window.id)
+                WindowRow(window: window, icon: group.icons[window.pid], busy: model.pulling == key,
+                          action: { model.onPull?(group.id, window) },
+                          release: { model.onRelease?(group.id, window) })
+                    .pickerMatch(.window(key), selection: selection)
+                    .transition(.opacity)
             }
         }
     }
 
     /// The other Mac's apps: a click opens one there and brings its window
     /// here. Icons with their names under them where windows are pictures,
-    /// rows in a card where they are rows. With a heading under the windows
+    /// rows where they are rows. With a heading under the windows
     /// a search found.
     private func launcher(_ apps: [LaunchableApp], of group: PickerModel.MacGroup, heading: Bool) -> some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -1382,7 +1347,7 @@ private struct WindowList: View {
                 Text(LaunchCopy.heading)
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(.secondary)
-                    .padding(.horizontal, WindowRow.cardPadding + WindowRow.inset)
+                    .padding(.horizontal, WindowRow.inset)
                     .padding(.top, 4)
             }
             switch model.listStyle {
@@ -1407,8 +1372,6 @@ private struct WindowList: View {
                         .pickerMatch(.app(key), selection: selection)
                     }
                 }
-                .padding(WindowRow.cardPadding)
-                .cardSurface()
             }
         }
     }
@@ -1416,16 +1379,15 @@ private struct WindowList: View {
     private var host: String { model.hostName }
 
     /// The iPad's icon for remote access, coloured once the Mac can be
-    /// reached from anywhere. What it means is in its popover: said in the
-    /// title bar, it read as a warning.
+    /// reached from anywhere. A click goes to the row on Tailscale under the
+    /// list of Macs, which says how it stands and what to do.
     private var awayButton: some View {
-        Button { model.showingAway.toggle() } label: {
+        Button { model.onShowAway?() } label: {
             Label(L("远程访问", "Remote Access"), systemImage: "point.3.connected.trianglepath.dotted")
                 .foregroundStyle(model.reachableFromAnywhere ? AnyShapeStyle(MacLook.accent) : AnyShapeStyle(.primary))
         }
         .accessibilityValue(model.reachableFromAnywhere ? L("跨网络可用", "Any Network") : L("仅限当前网络", "This Network Only"))
         .help(L("显示这台 Mac 切换到其他网络后是否仍可连接 \(host)。", "Whether this Mac can still reach \(host) from another network."))
-        .popover(isPresented: $model.showingAway, arrowEdge: .bottom) { awayExplanation }
     }
 
     private var searchField: some View {
@@ -1442,18 +1404,18 @@ private struct WindowList: View {
                 .buttonStyle(.plain)
             }
         }
-        .padding(.horizontal, WindowRow.cardPadding + WindowRow.inset)
-        .frame(height: 34)
-        .cardSurface()
+        .padding(.horizontal, WindowRow.inset)
+        .frame(height: 30)
+        .cardSurface(corner: MacLook.rowCorner)
     }
 
     /// Use the same columns as the pictures and the launcher. Even in
     /// list view the apps can stand several to a row.
     private func rows(in shown: [Section]) -> [[PickerMatch]] {
-        func columns(_ item: GridItem, padding: CGFloat = 0) -> Int {
+        func columns(_ item: GridItem) -> Int {
             guard case .adaptive(let minimum, _) = item.size else { return 1 }
             let gap = item.spacing ?? 0
-            return max(1, Int((resultsWidth - 2 * padding + gap) / (minimum + gap)))
+            return max(1, Int((resultsWidth + gap) / (minimum + gap)))
         }
         var rows: [[PickerMatch]] = []
         func append(_ matches: [PickerMatch], across count: Int) {
@@ -1463,7 +1425,7 @@ private struct WindowList: View {
         }
         let grid = model.listStyle == .grid
         let windows = grid ? columns(Self.windowColumn) : 1
-        let apps = grid ? columns(Self.tileColumn) : columns(Self.appColumn, padding: WindowRow.cardPadding)
+        let apps = grid ? columns(Self.tileColumn) : columns(Self.appColumn)
         for section in shown where section.group.state == .ready {
             append(section.windowKeys.map(PickerMatch.window), across: windows)
             append(section.appKeys.map(PickerMatch.app), across: apps)
@@ -1527,30 +1489,6 @@ private struct WindowList: View {
                   let app = section.apps.first(where: { $0.path == key.path }) else { return }
             model.onOpenApp?(key.mac, app)
         }
-    }
-
-    /// One sentence: that another network works too, or what makes it work.
-    private var awayExplanation: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text(awayText)
-            if !model.reachableFromAnywhere, let button = TailscaleAdvice(model: model)?.button {
-                Button(button) { model.onOpenTailscale?() }
-                    .buttonStyle(.secondary)
-            }
-        }
-        .font(.callout)
-        .fixedSize(horizontal: false, vertical: true)
-        .padding(16)
-        .frame(width: 260, alignment: .leading)
-        // Checked each time it opens, so it needs no button for that.
-        .onAppear { model.onCheckTailscale?() }
-    }
-
-    private var awayText: String {
-        if model.reachableFromAnywhere { return L("换到其他网络也能连接。", "Other networks work too.") }
-        // Connected here, so what is missing on the other Mac is Tailscale.
-        if model.tailscale?.state == .running { return TailscaleAdvice.otherMac }
-        return TailscaleAdvice(model: model)?.text ?? TailscaleAdvice.otherMac
     }
 }
 
@@ -1624,7 +1562,7 @@ private struct MacHeader: View {
                 .buttonStyle(.secondary)
                 .controlSize(.small)
         }
-        .padding(.horizontal, WindowRow.cardPadding + WindowRow.inset)
+        .padding(.horizontal, WindowRow.inset)
         .padding(.top, 4)
         .help(group.address)
     }
@@ -1699,36 +1637,51 @@ private struct SettingsMenu: View {
     }
 }
 
-/// One window in the list view: its title, where it is, and Send Back for
-/// one that is on this Mac. A click brings it over.
+/// One window in the list view: its app's icon, its title with the app's name
+/// in grey after it, where it is, and Send Back for one that is on this Mac.
+/// A click brings it over.
 private struct WindowRow: View {
-    /// Between the card's edge and a row's highlight.
-    static let cardPadding: CGFloat = 6
-    /// Between a row's highlight and its words.
-    static let inset: CGFloat = 8
+    /// Between a row's highlight and what is in it.
+    static let inset: CGFloat = 10
+    /// The icon at the head of a row, a window's or an app's.
+    static let iconSide: CGFloat = 22
     let window: WindowInfo
+    let icon: NSImage?
     let busy: Bool
     let action: () -> Void
     let release: () -> Void
     @State private var hovering = false
 
+    /// Many apps call their window by their own name, or not at all.
+    private var named: Bool { !window.title.isEmpty && window.title != window.app }
+
     var body: some View {
         HStack(spacing: 8) {
             Button(action: action) {
-                HStack(spacing: 8) {
-                    Text(window.title.isEmpty ? L("（无标题）", "(Untitled)") : window.title)
-                        .font(.system(size: 13))
-                        .lineLimit(5)
-                        .truncationMode(.middle)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .padding(.vertical, 5)
-                    Spacer(minLength: 12)
+                HStack(spacing: 10) {
+                    AppGlyph(icon: icon, side: Self.iconSide)
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Text(named ? window.title : window.app)
+                            .font(.system(size: 13))
+                            .lineLimit(5)
+                            .truncationMode(.middle)
+                            .fixedSize(horizontal: false, vertical: true)
+                        if named {
+                            // Whole: a long title beside it wraps.
+                            Text(window.app)
+                                .font(.system(size: 12))
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                                .layoutPriority(1)
+                        }
+                    }
+                    .padding(.vertical, 6)
+                    Spacer(minLength: 0)
                     if busy {
                         ProgressView().controlSize(.small)
                     } else if window.onStage {
-                        Badge(L("在此 Mac 上", "On This Mac"))
+                        Badge(L("在此 Mac 上", "On This Mac")).fixedSize()
                     } else if let device = window.elsewhere {
-                        // Whole: the title beside it wraps.
                         Text(MacsCopy.elsewhere(device))
                             .font(.system(size: 11))
                             .foregroundStyle(.secondary)
@@ -1738,6 +1691,7 @@ private struct WindowRow: View {
                         Text(L("已最小化", "Minimized"))
                             .font(.system(size: 11))
                             .foregroundStyle(.secondary)
+                            .fixedSize()
                     }
                 }
                 .frame(maxWidth: .infinity, minHeight: WindowList.rowHeight, alignment: .leading)
@@ -1753,7 +1707,7 @@ private struct WindowRow: View {
         }
         .padding(.horizontal, Self.inset)
         .background(RoundedRectangle(cornerRadius: 7, style: .continuous)
-            .fill(hovering ? MacLook.accent.opacity(0.10) : .clear))
+            .fill(hovering ? Color.primary.opacity(0.08) : .clear))
         .onHover { hovering = $0 }
         .help(window.title.isEmpty ? window.app : window.app + " — " + window.title)
         .accessibilityElement(children: .contain)
@@ -1805,8 +1759,8 @@ private struct AppRow: View {
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 8) {
-                AppGlyph(icon: icon, side: 18)
+            HStack(spacing: 10) {
+                AppGlyph(icon: icon, side: WindowRow.iconSide)
                 Text(app.name)
                     .font(.system(size: 13))
                     .lineLimit(1)
@@ -1817,7 +1771,7 @@ private struct AppRow: View {
             .padding(.horizontal, WindowRow.inset)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
             .background(RoundedRectangle(cornerRadius: 7, style: .continuous)
-                .fill(hovering ? MacLook.accent.opacity(0.10) : .clear))
+                .fill(hovering ? Color.primary.opacity(0.08) : .clear))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

@@ -18,8 +18,8 @@ import PaperboatKit
 ///     {"handle": "sendBack"}                 press the bar outside the window
 ///     {"handle": "show", "in": "TextEdit"}   show the bar on that window even when
 ///                                            Paperboat is not the frontmost app
-///     {"away": true}                         open the list's note on reaching this
-///                                            host from another network
+///     {"away": true}                         press the list's remote access button; once
+///                                            more goes back to the windows
 ///     {"closeClick": "TextEdit"}             a real click on that window's close
 ///                                            button, where the host says it is
 ///     {"undock": "TextEdit"}                 take its local window out of the Dock
@@ -95,8 +95,7 @@ import PaperboatKit
 ///     {"snapshot": "name"}                   write the window list as name.png to --dump
 ///     {"pickerShot": "name"}                 a picture of the window list as the screen
 ///                                            shows it (a sheet on it included), to
-///                                            --dump as name.png, and of a popover
-///                                            open on it as name-popover.png
+///                                            --dump as name.png
 ///     {"microphone": false}                  what the menu's microphone item does
 ///     {"microphoneHelp": true}               what the menu's item for a host without a
 ///                                            virtual microphone does
@@ -294,7 +293,7 @@ final class Automation {
         } else if step["list"] != nil {
             app.showPicker()
         } else if step["away"] != nil {
-            app.showAwayExplanation()
+            app.toggleAway()
         } else if step["handle"] as? String == "sendBack" {
             app.pressHandleSendBack()
         } else if step["handle"] as? String == "show", let name = step["in"] as? String {

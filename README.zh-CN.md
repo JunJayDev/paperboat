@@ -107,6 +107,22 @@ Paperboat Host 需要在「系统设置」中获取两项权限：「屏幕与�
 </details>
 
 <details>
+<summary><b>权限已经打开，Paperboat Host 仍提示缺少权限，怎么办？</b></summary>
+<br>
+
+「屏幕与系统录音」权限需要退出并重新打开 Paperboat Host 后才会生效。如果仍然无效，说明「系统设置」中保留的是旧条目：前往「隐私与安全性」，在对应权限的列表中选中 Paperboat Host，点击「−」移除，然后回到 Paperboat Host 重新点击「允许」。
+
+</details>
+
+<details>
+<summary><b>列表中没有另一台 Mac，应该检查什么？</b></summary>
+<br>
+
+另一台 Mac 需要处于开机和唤醒状态，并在 Paperboat 中打开「共享这台 Mac 的窗口」；两台 Mac 需要位于同一网络。macOS 询问是否允许 Paperboat 查找本地网络上的设备时，请点击「允许」。你也可以直接输入另一台 Mac 的主机名（例如 Mac-mini.local）或 IP 地址。
+
+</details>
+
+<details>
 <summary><b>Paperboat 会收集哪些信息？有哪些数据会离开我的 Mac？</b></summary>
 <br>
 

@@ -138,6 +138,7 @@ final class ClientApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenu
     private lazy var updateItem = updates.menuItem()
     private var statusWatch: AnyCancellable?
     private var titleWatch: AnyCancellable?
+    private var toolbarWatch: NSKeyValueObservation?
     private var updateTest: ClientUpdateTest?
     private var pickerTest: PickerTest?
 
@@ -217,6 +218,12 @@ final class ClientApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenu
             self.picker.address = ""
             self.picker.addingMac = true
             self.refreshHosts()
+        }
+        picker.onShowAway = { [weak self] in
+            guard let self else { return }
+            self.picker.showingTailscale = true
+            self.picker.onAddMac?()
+            self.picker.onCheckTailscale?()
         }
         picker.onPair = { [weak self] address in
             guard let self else { return }
@@ -704,6 +711,16 @@ final class ClientApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenu
             hosting.sceneBridgingOptions = [.toolbars]
             window.contentView = hosting
             window.toolbarStyle = .unified
+            // Icons alone, whatever the system or an earlier right-click on
+            // the bar chose: their words would hang under the title's row.
+            toolbarWatch = window.observe(\.toolbar, options: [.initial]) { window, _ in
+                MainActor.assumeIsolated {
+                    guard let toolbar = window.toolbar else { return }
+                    toolbar.displayMode = .iconOnly
+                    toolbar.allowsUserCustomization = false
+                    toolbar.allowsDisplayModeCustomization = false
+                }
+            }
             // The name is drawn by the list as a menu to switch Macs; the
             // window keeps it for Mission Control and the Window menu.
             window.titleVisibility = .hidden
@@ -1061,6 +1078,7 @@ final class ClientApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenu
             "settings": settings.summary,
             "screens": NSScreen.screens.map { [$0.frame.minX, $0.frame.minY, $0.frame.width, $0.frame.height] },
             "settingsWindow": settingsWindowShown != nil,
+            "pickerIconsOnly": pickerWindow?.toolbar.map { $0.displayMode == .iconOnly && !$0.allowsDisplayModeCustomization } ?? false,
             "pickerTitle": pickerWindow.map { [$0.title, $0.subtitle, $0.toolbar?.isVisible == true ? "toolbar" : "no toolbar"] } ?? [],
             "listStyle": picker.listStyle.rawValue,
             "apps": picker.macs.flatMap { $0.apps.map(\.name) },
@@ -1088,8 +1106,7 @@ final class ClientApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenu
             "guide": "\(picker.guide)",
             "previews": picker.macs.reduce(0) { $0 + $1.previews.count },
             "hostCards": picker.hostCards.map(\.host.name),
-            "showing": ["address": picker.showingAddress, "tailscale": picker.showingTailscale,
-                        "help": picker.showingHelp, "away": picker.showingAway],
+            "showing": ["address": picker.showingAddress, "tailscale": picker.showingTailscale],
         ]
         // One picture per Mac's stage: <name>.png for the first, then
         // <name>-<Mac's number>.png.
@@ -1145,15 +1162,12 @@ final class ClientApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenu
         try? rep.representation(using: .png, properties: [:])?.write(to: directory.appendingPathComponent("\(name).png"))
     }
 
-    /// For tests: pictures of the window list, with a sheet open on it, and
-    /// of a popover open on it, a window of its own, as the screen shows them.
+    /// For tests: a picture of the window list as the screen shows it, with
+    /// a sheet open on it.
     func shootPicker(named name: String) {
         guard let directory = options.dumpDirectory, let window = pickerWindow else { return }
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         WindowShot.write(window, to: directory.appendingPathComponent("\(name).png"))
-        if let popover = NSApp.windows.first(where: { $0.isVisible && String(describing: type(of: $0)).contains("Popover") }) {
-            WindowShot.write(popover, to: directory.appendingPathComponent("\(name)-popover.png"))
-        }
     }
 
     /// For tests: a picture of one of Paperboat's own windows as the screen
@@ -1332,10 +1346,11 @@ final class ClientApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenu
         searched(link).lazy.compactMap { $0.manager?.frontWindow(at: point) }.first
     }
 
-    /// What a click on the footer's note does.
-    func showAwayExplanation() {
+    /// For tests: what a click on the list's remote access button does, and
+    /// after it the way back to the windows.
+    func toggleAway() {
         showPicker()
-        picker.showingAway = true
+        if picker.addingMac { picker.addingMac = false } else { picker.onShowAway?() }
     }
 
     /// The bar's "send back" button, on whichever window the bar is.

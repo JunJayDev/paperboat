@@ -8,7 +8,7 @@
 #    `--picker-shot`): still looking, nothing found, a paired Mac not found,
 #    the local network refused, a Mac found; then, with `--picker-script`
 #    (see Sources/Paperboat/PickerTest.swift), the rows for Tailscale, for an
-#    address and for sharing this Mac opened, the help, connecting, pairing, not connected, replaced
+#    address and for sharing this Mac opened, connecting, pairing, not connected, replaced
 #    by another device, and its buttons pressed.
 #
 #   Scripts/first-use-test.sh [out-dir]          default build/evidence/first-use
@@ -119,25 +119,6 @@ for appearance in light dark; do
     wait_for "$dir" "s['rows'][0]['shows'] == 'openSettings'"
     stop
     echo "$appearance/screen-waiting: waiting, then openSettings"
-    # The "?" popover, before and after.
-    for entry in "first-help|{\"screenRecording\": \"missing\", \"accessibility\": \"missing\"}" \
-                 "ready-help|{\"screenRecording\": \"granted\", \"accessibility\": \"granted\", \"localHostName\": \"Mac-mini.local\"}"; do
-        IFS='|' read -r name facts <<< "$entry"
-        dir="$OUT/$appearance/$name"
-        mkdir -p "$dir"
-        echo "$facts" > "$dir/facts.json"
-        echo '{"record": "shown"}' > "$dir/store.json"
-        [ -f "$dir/state.json" ] && mv "$dir/state.json" "$dir/state.previous.json"
-        start "$dir" "$appearance"
-        wait_for "$dir" "s['shown']"
-        press "$dir" help
-        wait_for "$dir" "s['help']"
-        press "$dir" shot window
-        sleep 0.5
-        stop
-        [ -f "$dir/window-popover.png" ] || { echo "FAILED: no picture of the help popover ($appearance/$name)" >&2; exit 1; }
-        echo "$appearance/$name: captured"
-    done
 done
 
 # The question a pairing asks on the host.
@@ -246,7 +227,7 @@ STUDIO='{"id": "5A1C2B3D-4E5F-4A6B-8C7D-9E0F1A2B3C4D", "name": "Studio", "addres
 REASON=$(python3 -c 'import sys; print("连不上对方 Mac，请确认两台 Mac 在同一个网络。" if sys.argv[1].startswith("zh") else "Can\x27t reach the other Mac. Check that both Macs are on the same network.")' "${PAPERBOAT_TEST_LANGUAGE:-en}")
 CLIENT_RUNS=(
     "screens-found|{\"status\": $RUNNING, \"hasApp\": true, \"searching\": false, \"lan\": [$MINI], \"hosts\": [$MINI, $STUDIO]}|[{\"wait\": 1.5}, {\"shot\": \"found-both\"}, {\"press\": \"tailscale\"}, {\"wait\": 0.6}, {\"shot\": \"tailscale-open\"}, {\"press\": \"tailscale\"}, {\"press\": \"share\"}, {\"wait\": 0.6}, {\"shot\": \"share-open\"}, {\"press\": \"share\"}, {\"press\": \"address\"}, {\"type\": \"mac-mini.local\"}, {\"wait\": 0.6}, {\"shot\": \"address-open\"}, {\"state\": {\"status\": \"connecting\", \"address\": \"mac-mini.local\"}}, {\"shot\": \"connecting\"}, {\"state\": {\"status\": \"contacting\", \"host\": \"mac-mini.local\"}}, {\"shot\": \"pairing-contacting\"}, {\"state\": {\"status\": \"confirming\", \"code\": \"482913\", \"host\": \"Mac mini\"}}, {\"shot\": \"pairing-code\"}, {\"state\": {\"status\": \"failed\", \"reason\": \"$REASON\", \"address\": \"mac-mini.local\"}}, {\"shot\": \"failed\"}, {\"state\": {\"status\": \"replaced\", \"hostName\": \"Mac mini\"}}, {\"shot\": \"replaced\"}, {\"quit\": true}]"
-    "screens-none|{\"status\": null, \"hasApp\": false, \"searching\": false}|[{\"wait\": 1.5}, {\"press\": \"help\"}, {\"wait\": 0.6}, {\"shot\": \"none-help\"}, {\"press\": \"help\"}, {\"press\": \"tailscale\"}, {\"wait\": 0.6}, {\"shot\": \"tailscale-not-installed\"}, {\"state\": {\"status\": \"failed\", \"reason\": \"$REASON\", \"address\": \"mac-mini.local\"}}, {\"shot\": \"failed-none\"}, {\"state\": {\"status\": \"choosing\", \"sharing\": true, \"sharingReady\": false}}, {\"wait\": 0.6}, {\"shot\": \"sharing-missing\"}, {\"state\": {\"status\": \"choosing\", \"sharing\": true, \"sharingReady\": true}}, {\"wait\": 0.6}, {\"shot\": \"sharing-ready\"}, {\"quit\": true}]"
+    "screens-none|{\"status\": null, \"hasApp\": false, \"searching\": false}|[{\"wait\": 1.5}, {\"press\": \"tailscale\"}, {\"wait\": 0.6}, {\"shot\": \"tailscale-not-installed\"}, {\"state\": {\"status\": \"failed\", \"reason\": \"$REASON\", \"address\": \"mac-mini.local\"}}, {\"shot\": \"failed-none\"}, {\"state\": {\"status\": \"choosing\", \"sharing\": true, \"sharingReady\": false}}, {\"wait\": 0.6}, {\"shot\": \"sharing-missing\"}, {\"state\": {\"status\": \"choosing\", \"sharing\": true, \"sharingReady\": true}}, {\"wait\": 0.6}, {\"shot\": \"sharing-ready\"}, {\"quit\": true}]"
 )
 for appearance in light dark; do
     for entry in "${CLIENT_RUNS[@]}"; do
