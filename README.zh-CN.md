@@ -12,7 +12,7 @@
 
 <p><a href="https://github.com/JunJayDev/paperboat/releases/latest"><img alt="Release" src="https://img.shields.io/github/v/release/JunJayDev/paperboat?style=flat-square&label=release&color=0b6f86"></a> <a href="https://apps.apple.com/app/id6845955362"><img alt="App Store: iPhone / iPad" src="https://img.shields.io/badge/App%20Store-iPhone%20%2F%20iPad-0b6f86?style=flat-square&logo=apple&logoColor=white"></a> <img alt="macOS 15+ · Apple silicon" src="https://img.shields.io/badge/macOS-15%2B%20%C2%B7%20Apple%20silicon-0b6f86?style=flat-square&logo=apple&logoColor=white"> <a href="LICENSE"><img alt="License: GPL-3.0" src="https://img.shields.io/badge/license-GPL--3.0-0b6f86?style=flat-square"></a></p>
 
-<p><a href="https://github.com/JunJayDev/paperboat/releases/latest"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/download-zh-dark.svg"><img src=".github/assets/download-zh-light.svg" alt="下载 Mac 版" height="52"></picture></a>&ensp;<a href="https://apps.apple.com/app/id6845955362"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/appstore-zh-dark.svg"><img src=".github/assets/appstore-zh-light.svg" alt="在 App Store 下载 iPhone 和 iPad 版" height="52"></picture></a></p>
+<p><a href="https://github.com/JunJayDev/paperboat/releases/latest/download/Paperboat.dmg"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/download-zh-dark.svg"><img src=".github/assets/download-zh-light.svg" alt="下载 Mac 版" height="52"></picture></a>&ensp;<a href="https://apps.apple.com/app/id6845955362"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/appstore-zh-dark.svg"><img src=".github/assets/appstore-zh-light.svg" alt="在 App Store 下载 iPhone 和 iPad 版" height="52"></picture></a></p>
 
 <p><sub>Mac 版免费且开源（macOS 15+，Apple 芯片）· iPhone / iPad 版在 App Store 免费观看（一次买断解锁完整操作）</sub></p>
 
@@ -86,7 +86,7 @@ Paperboat 的 iPhone / iPad 版现已上架 [App Store](https://apps.apple.com/a
 </tr>
 </table>
 
-<p><a href="https://github.com/JunJayDev/paperboat/releases/latest"><b>下载 Mac 版</b></a> · <a href="https://apps.apple.com/app/id6845955362"><b>App Store（iPhone / iPad）</b></a> · <a href="https://junjaydev.github.io/paperboat/zh/"><b>官网</b></a> · 若设备处于不同网络，请安装 <a href="https://tailscale.com">Tailscale</a> 并登录同一账号。</p>
+<p><a href="https://github.com/JunJayDev/paperboat/releases/latest/download/Paperboat.dmg"><b>下载 Mac 版</b></a> · <a href="https://apps.apple.com/app/id6845955362"><b>App Store（iPhone / iPad）</b></a> · <a href="https://junjaydev.github.io/paperboat/zh/"><b>官网</b></a> · 若设备处于不同网络，请安装 <a href="https://tailscale.com">Tailscale</a> 并登录同一账号。</p>
 
 ## 常见问题
 

@@ -12,7 +12,7 @@
 
 <p><a href="https://github.com/JunJayDev/paperboat/releases/latest"><img alt="Release" src="https://img.shields.io/github/v/release/JunJayDev/paperboat?style=flat-square&label=release&color=0b6f86"></a> <a href="https://apps.apple.com/app/id6845955362"><img alt="App Store: iPhone & iPad" src="https://img.shields.io/badge/App%20Store-iPhone%20%26%20iPad-0b6f86?style=flat-square&logo=apple&logoColor=white"></a> <img alt="macOS 15+ · Apple silicon" src="https://img.shields.io/badge/macOS-15%2B%20%C2%B7%20Apple%20silicon-0b6f86?style=flat-square&logo=apple&logoColor=white"> <a href="LICENSE"><img alt="License: GPL-3.0" src="https://img.shields.io/badge/license-GPL--3.0-0b6f86?style=flat-square"></a></p>
 
-<p><a href="https://github.com/JunJayDev/paperboat/releases/latest"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/download-en-dark.svg"><img src=".github/assets/download-en-light.svg" alt="Download for Mac" height="52"></picture></a>&ensp;<a href="https://apps.apple.com/app/id6845955362"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/appstore-en-dark.svg"><img src=".github/assets/appstore-en-light.svg" alt="Download on the App Store for iPhone and iPad" height="52"></picture></a></p>
+<p><a href="https://github.com/JunJayDev/paperboat/releases/latest/download/Paperboat.dmg"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/download-en-dark.svg"><img src=".github/assets/download-en-light.svg" alt="Download for Mac" height="52"></picture></a>&ensp;<a href="https://apps.apple.com/app/id6845955362"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/appstore-en-dark.svg"><img src=".github/assets/appstore-en-light.svg" alt="Download on the App Store for iPhone and iPad" height="52"></picture></a></p>
 
 <p><sub>Mac: free &amp; open source (macOS 15+, Apple silicon) · iPhone &amp; iPad: free to view on the App Store, $0.99 once for full control</sub></p>
 
@@ -86,7 +86,7 @@ When you bring over the first window, Paperboat Host creates a virtual display o
 </tr>
 </table>
 
-<p><a href="https://github.com/JunJayDev/paperboat/releases/latest"><b>Download for Mac</b></a> · <a href="https://apps.apple.com/app/id6845955362"><b>App Store (iPhone &amp; iPad)</b></a> · <a href="https://junjaydev.github.io/paperboat/"><b>Website</b></a> · To connect across different networks, install <a href="https://tailscale.com">Tailscale</a> on your devices and sign in to the same account.</p>
+<p><a href="https://github.com/JunJayDev/paperboat/releases/latest/download/Paperboat.dmg"><b>Download for Mac</b></a> · <a href="https://apps.apple.com/app/id6845955362"><b>App Store (iPhone &amp; iPad)</b></a> · <a href="https://junjaydev.github.io/paperboat/"><b>Website</b></a> · To connect across different networks, install <a href="https://tailscale.com">Tailscale</a> on your devices and sign in to the same account.</p>
 
 ## FAQ
 
