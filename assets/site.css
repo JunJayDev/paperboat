@@ -309,6 +309,24 @@ a { color: var(--accent); text-decoration-thickness: 1px; text-underline-offset:
 
 :lang(zh-Hans) .section-title { letter-spacing: -0.01em; }
 
+.section-title:has(+ .section-sub) { margin-bottom: 8px; }
+.section-sub { margin-bottom: clamp(20px, 3vw, 30px); color: var(--muted); }
+
+.soon {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 5px 12px;
+  border-radius: 999px;
+  background: var(--tint);
+  color: var(--tint-ink);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.2;
+  letter-spacing: 0;
+  vertical-align: middle;
+  white-space: nowrap;
+}
+
 /* Real Screenshot Gallery — zero duplicate text under images */
 .gallery {
   display: grid;
@@ -327,6 +345,7 @@ a { color: var(--accent); text-decoration-thickness: 1px; text-underline-offset:
   justify-content: center;
 }
 
+.shot-full { grid-column: span 12; }
 .shot-wide { grid-column: span 8; }
 .shot-tall {
   grid-column: span 4;
