@@ -233,6 +233,7 @@ final class ClientApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenu
             self.pair(link)
         }
         picker.onCancelPairing = { [weak self] in self?.cancelPairing() }
+        picker.onEnterPairing = { [weak self] in self?.pairing?.enter($0) }
         picker.onOpenTailscale = { [weak self] in
             guard let self else { return }
             let installed = self.directory.tailscale?.state != .notInstalled && self.directory.tailscaleHasApp
@@ -626,6 +627,13 @@ final class ClientApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenu
             self.pairingStage = .confirming(code: code, host: name)
             self.refreshStatus()
         }
+        client.onAsk = { [weak self, weak client] asks, name, left in
+            guard let self, self.pairing === client else { return }
+            hostName = name
+            Log.info("pairing: \(name) asks for its \(asks.rawValue)\(left.map { ", \($0) tries left" } ?? "")")
+            self.pairingStage = .asking(asks, host: name, left: left)
+            self.refreshStatus()
+        }
         client.onFinished = { [weak self, weak client, weak link] result in
             guard let self, self.pairing === client else { return }
             self.pairing = nil
@@ -880,6 +888,18 @@ final class ClientApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenu
         refreshSettings()
     }
 
+    /// The password other devices pair with this Mac by; nil for none.
+    /// Paperboat Host reads it at the next pairing.
+    func setPairingPassword(_ text: String?) {
+        do {
+            try PairingPassword.set(text, hostID: directory.identity.id)
+            Log.info("settings: pairing password \(text == nil ? "removed" : "set")")
+        } catch {
+            Log.error("settings: pairing password: \(error)")
+        }
+        refreshSharing()
+    }
+
     /// Settings: one window, brought forward.
     @objc func showSettings() {
         refreshSharing()
@@ -945,6 +965,7 @@ final class ClientApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenu
         settings.sharingStatus = issue ?? (on ? L("已就绪", "Ready") : nil)
         settings.sharingReady = ready
         settings.handOver = Sharing.handOverEnabled
+        settings.hasPairingPassword = PairingPassword.kept() != nil
         refreshSettings()
         // The helper can lose a listener or exit while settings are open.
         if on {
@@ -1015,6 +1036,7 @@ final class ClientApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenu
         settings.onSwitch = { [weak self] which, on in self?.setSetting(which, on) }
         settings.onMicrophoneHelp = { [weak self] in self?.showMicrophoneHelp() }
         settings.onHostSettings = { [weak self] in self?.openHostSetup() }
+        settings.onPairingPassword = { [weak self] in self?.setPairingPassword($0) }
         settings.onCheckForUpdates = { [weak self] in self?.updates.checkNow() }
         picker.onOpenSettings = { [weak self] in self?.showSettings() }
         refreshSharing()

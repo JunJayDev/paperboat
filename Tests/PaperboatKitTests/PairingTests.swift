@@ -218,7 +218,7 @@ struct TestMac {
     }
 }
 
-private func assertPairingError(_ expected: PairingError, _ body: () throws -> Any?,
+func assertPairingError(_ expected: PairingError, _ body: () throws -> Any?,
                                 file: StaticString = #filePath, line: UInt = #line) {
     XCTAssertThrowsError(try body(), file: file, line: line) {
         XCTAssertEqual($0 as? PairingError, expected, file: file, line: line)
@@ -278,7 +278,7 @@ final class PairingProtocolTests: XCTestCase {
 
     func testSwappedPublicKeyGivesDifferentCodes() throws {
         // Someone in the middle hands the client a key of its own instead of the host's.
-        guard case .hostKey(let id, let name, _) = try responder.receive(initiator.begin()) else {
+        guard case .hostKey(let id, let name, _, _) = try responder.receive(initiator.begin()) else {
             return XCTFail("expected the host's key")
         }
         let intruder = Curve25519.KeyAgreement.PrivateKey().publicKey.rawRepresentation
@@ -521,7 +521,7 @@ final class PairingTransportTests: XCTestCase {
         var pending: PairingRequest?
         server.onRequest = { request in
             pending = request
-            request.onCancel = { cancelled.fulfill() }
+            request.onOver = { cancelled.fulfill() }
         }
 
         let pairing = PairingClient(host: "127.0.0.1", port: port, identity: client.identity, store: client.store)

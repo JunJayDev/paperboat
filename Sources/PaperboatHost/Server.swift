@@ -83,6 +83,10 @@ final class Server {
         listener.start(keys: keys())
         watchStore()
         pairing.onRequest = { [weak self] request in self?.onPairingRequest?(request) }
+        if !CommandLine.arguments.contains("--pairing-signal") {
+            // Read for each pairing: Paperboat's settings change the password.
+            pairing.typed = { PairingServer.usual() }
+        }
         pairing.onPaired = { [weak self] _ in
             guard let self else { return }
             self.listener.start(keys: self.keys())

@@ -94,8 +94,8 @@ Paperboat 的 iPhone / iPad 版现已上架 [App Store](https://apps.apple.com/a
 <td width="60%" align="center"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/choose-zh-dark.png"><img src=".github/assets/choose-zh-light.png" alt="Paperboat 显示附近正在共享窗口的 Mac 列表" width="440"></picture></td>
 </tr>
 <tr>
-<td width="40%" valign="middle"><h3>3&ensp;配对并选择窗口</h3>核对两台 Mac 上显示的六位配对码一致后，在另一台 Mac 上点击「允许」。随后点击列表中的任意窗口即可将其带过来。</td>
-<td width="60%" align="center"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/pair-zh-dark.png"><img src=".github/assets/pair-zh-light.png" alt="两台 Mac 上显示的六位配对码" width="440"></picture></td>
+<td width="40%" valign="middle"><h3>3&ensp;配对并选择窗口</h3>输入另一台 Mac 上显示的六位配对码。随后点击列表中的任意窗口即可将其带过来。</td>
+<td width="60%" align="center"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/pair-zh-dark.png"><img src=".github/assets/pair-zh-light.png" alt="输入另一台 Mac 上显示的六位配对码" width="440"></picture></td>
 </tr>
 </table>
 
@@ -147,7 +147,7 @@ Paperboat Host 需要在「系统设置」中获取两项权限：「屏幕与�
 <summary><b>连接如何保障安全？</b></summary>
 <br>
 
-首次连接时，两台 Mac 会显示相同的六位配对码，需在存放窗口的 Mac 上点击「允许」。此后两台 Mac 使用共同协商的密钥连接，密钥本身不会在网络中传输，仅保存在当前用户账户可读的本地文件中。画面、声音、点击、按键、剪贴板和麦克风等全部流量均经 TLS 加密。已配对的 Mac 会列在 Paperboat Host 菜单中，随时可以移除。
+首次连接时，输入存放窗口的 Mac 上显示的六位配对码；也可以在那台 Mac 的 Paperboat 设置中通过「使用密码配对」改为输入密码。此后两台 Mac 使用共同协商的密钥连接，密钥本身不会在网络中传输，仅保存在当前用户账户可读的本地文件中。画面、声音、点击、按键、剪贴板和麦克风等全部流量均经 TLS 加密。已配对的 Mac 会列在 Paperboat Host 菜单中，随时可以移除。
 
 </details>
 

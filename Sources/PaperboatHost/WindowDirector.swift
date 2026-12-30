@@ -346,11 +346,12 @@ final class WindowDirector {
     // MARK: Pull and release
 
     enum PullError: Error, CustomStringConvertible {
-        case notFound, fullScreen, wouldNotMove, paperboats
+        case notFound, notResponding, fullScreen, wouldNotMove, paperboats
         var description: String {
             switch self {
             case .paperboats: return "That window is Paperboat's own."
             case .notFound: return "That window no longer exists."
+            case .notResponding: return "That app is not responding."
             case .fullScreen: return "The window is in full screen on the host. Leave full screen there first."
             case .wouldNotMove: return "The window refused to move to the stage."
             }
@@ -375,7 +376,8 @@ final class WindowDirector {
     /// began).
     func pull(_ id: CGWindowID, focus: Bool, frame wanted: CGRect? = nil, home homeFrame: CGRect? = nil) throws {
         defer { lock.withLock { _ = expected.remove(id) } }
-        guard let window = locate(id) else { throw PullError.notFound }
+        let answers = wake(id)
+        guard let window = locate(id) else { throw answers ? PullError.notFound : PullError.notResponding }
         // Not listed, but a client may still name it (an older list, a
         // made-up number): Paperboat's own windows never go.
         if Self.isOwnApp(window.pid) {
@@ -708,6 +710,31 @@ final class WindowDirector {
     func holds(_ id: CGWindowID) -> Bool {
         lock.lock(); defer { lock.unlock() }
         return home[id] != nil
+    }
+
+    /// Windows queue. Whether the app of window `id` answers, after telling
+    /// one that does not to go on. An app left alone for days may have been
+    /// stopped (TextEdit, Typora and a test browser on the owner's Mac mini,
+    /// 2026-12-30, by something not known): its window is still drawn and
+    /// listed, but no question reaches it, and it looked as if the window
+    /// were gone. SIGCONT does nothing to an app that runs. One that comes
+    /// back is read from the disk first, which takes it a moment.
+    private func wake(_ id: CGWindowID) -> Bool {
+        let known = lock.withLock { home[id]?.pid }
+        guard let pid = known ?? ServerWindow.lookup(id)?.pid else { return true }
+        guard !AXWindow.answers(pid, within: 0.4) else { return true }
+        let app = NSRunningApplication(processIdentifier: pid)?.bundleIdentifier ?? "\(pid)"
+        let start = uptime()
+        kill(pid, SIGCONT)
+        while uptime() - start < 4 {
+            if AXWindow.answers(pid, within: 1) {
+                Log.info("windows: \(app) did not answer; told to go on, it did after \(Int((uptime() - start) * 1000)) ms")
+                return true
+            }
+            Thread.sleep(forTimeInterval: 0.05)
+        }
+        Log.error("windows: \(app) does not answer, not even told to go on")
+        return false
     }
 
     private func locate(_ id: CGWindowID) -> AXWindow? {

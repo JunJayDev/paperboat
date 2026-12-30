@@ -40,6 +40,8 @@ enum DemoKind {
     case notes, terminal, calculator, textEdit, xcode
     /// A coding agent in Terminal at work; and one waiting to be allowed an edit.
     case agent, agentAsking
+    /// A picture from a folder (`--demo-windows`), at its own size only.
+    case picture
 }
 
 /// Which Mac the demo windows make up (`--demo-set`).
@@ -160,6 +162,40 @@ final class DemoWindows {
         ]
     }
 
+    /// `--demo-windows <folder>`: pictures as windows, for the App Store
+    /// pictures. `windows.json` there says
+    /// `{"windows": [{"app", "title", "image", "icon", "close"}]}`, with PNGs
+    /// beside it, each at twice its window's size; `close`: where the close
+    /// button is, [x, y, width, height] in points.
+    init(folder: URL) throws {
+        struct Manifest: Decodable {
+            struct Window: Decodable { var app, title, image, icon: String; var close: [Double] }
+            var windows: [Window]
+        }
+        func unreadable(_ name: String) -> CocoaError {
+            CocoaError(.fileReadCorruptFile, userInfo: [NSFilePathErrorKey: folder.appendingPathComponent(name).path])
+        }
+        dark = false
+        _ = NSApplication.shared
+        let manifest = try JSONDecoder().decode(Manifest.self, from: Data(contentsOf: folder.appendingPathComponent("windows.json")))
+        var apps: [DemoApp] = []
+        for (index, window) in manifest.windows.enumerated() {
+            guard let source = CGImageSourceCreateWithURL(folder.appendingPathComponent(window.image) as CFURL, nil),
+                  let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else { throw unreadable(window.image) }
+            let id = UInt32(401 + index)
+            pictures["\(id)-false"] = image
+            pictures["\(id)-true"] = image
+            if window.close.count == 4 {
+                closeButtons[id] = CGRect(x: window.close[0], y: window.close[1], width: window.close[2], height: window.close[3])
+            }
+            apps.append(DemoApp(id: id, pid: Int32(41 + index), name: window.app, bundleID: "dev.paperboat.demo.\(index)",
+                                path: folder.appendingPathComponent(window.icon).path, title: window.title,
+                                origin: CGPoint(x: 40 * index, y: 40 * index),
+                                size: CGSize(width: Double(image.width) / 2, height: Double(image.height) / 2), menus: [], kind: .picture))
+        }
+        self.apps = apps
+    }
+
     var inChinese: Bool { chinese }
 
     func app(_ id: UInt32) -> DemoApp? { apps.first { $0.id == id } }
@@ -169,7 +205,7 @@ final class DemoWindows {
         guard let app = apps.first(where: { $0.pid == pid }) else { return nil }
         let key = "\(pid)-\(side)"
         if let png = icons[key] { return png }
-        let image = NSWorkspace.shared.icon(forFile: app.path)
+        guard let image = app.kind == .picture ? NSImage(contentsOfFile: app.path) : NSWorkspace.shared.icon(forFile: app.path) else { return nil }
         guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: side, pixelsHigh: side, bitsPerSample: 8,
                                          samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
                                          bytesPerRow: 0, bitsPerPixel: 0) else { return nil }
@@ -195,6 +231,7 @@ final class DemoWindows {
         let key = wanted.map { "\(id)-\(active)-\(Int($0.width))x\(Int($0.height))" } ?? "\(id)-\(active)"
         if let image = pictures[key] { return image }
         guard let app = app(id) else { return nil }
+        if app.kind == .picture { return pictures["\(id)-false"] }
         // A window dragged to many sizes leaves many pictures; its own stay.
         if pictures.count > 48 { pictures = pictures.filter { $0.key.split(separator: "-").count == 2 } }
         let image = render(app, active: active, size: wanted)
@@ -203,8 +240,8 @@ final class DemoWindows {
     }
 
     /// Whether the window can be made larger or smaller, as its app's can:
-    /// Calculator's cannot.
-    func resizable(_ id: UInt32) -> Bool { app(id)?.kind != .calculator }
+    /// Calculator's cannot, nor a picture.
+    func resizable(_ id: UInt32) -> Bool { app(id)?.kind != .calculator && app(id)?.kind != .picture }
 
     /// The smallest whole window the app allows.
     func minimumSize(_ id: UInt32) -> CGSize {
@@ -273,6 +310,7 @@ final class DemoWindows {
     private func render(_ app: DemoApp, active: Bool, size: CGSize?) -> CGImage? {
         let window: NSWindow
         switch app.kind {
+        case .picture: return nil
         case .notes: window = notes(app, width: size?.width)
         case .terminal: window = terminal(app, view: demoSet == .code ? TerminalText(lines: tidesBuild, size: codeFont)
                                                                        : TerminalText(lines: paperboatBuild))

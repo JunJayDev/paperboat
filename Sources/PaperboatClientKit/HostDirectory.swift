@@ -433,7 +433,12 @@ public extension PairingClient {
         case PairingError.refused:
             return L("\(host) 上点了拒绝，没有配对。", "Pairing was declined on \(host).")
         case PairingError.timedOut:
-            return L("\(Int(PairingClient.timeout)) 秒内没有在 \(host) 上确认，配对已取消。", "Pairing canceled: nobody confirmed on \(host) within \(Int(PairingClient.timeout)) seconds.")
+            return L("等待时间过长，与 \(host) 的配对已取消。", "Pairing with \(host) took too long and was canceled.")
+        case PairingError.wrongCode:
+            return L("多次输入错误，与 \(host) 的配对已取消。", "Pairing with \(host) was canceled after several wrong tries.")
+        case PairingError.tooManyTries(let seconds):
+            let minutes = max(1, (seconds + 59) / 60)
+            return L("输入错误的次数过多，请在 \(minutes) 分钟后重试。", "Too many wrong tries. Try again in \(minutes) min.")
         case PairingError.interrupted:
             return L("配对中途断开了，请再试一次。", "The connection dropped during pairing. Try again.")
         case PairingError.commitmentMismatch, PairingError.confirmationMismatch:

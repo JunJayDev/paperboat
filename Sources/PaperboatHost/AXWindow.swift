@@ -64,6 +64,14 @@ struct AXWindow {
         return silent ? nil : facts
     }
 
+    /// Whether the app answers a question about its windows within `seconds`.
+    static func answers(_ pid: pid_t, within seconds: Float) -> Bool {
+        let app = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(app, seconds)
+        var value: CFTypeRef?
+        return AXUIElementCopyAttributeValue(app, kAXWindowsAttribute as CFString, &value) != .cannotComplete
+    }
+
     static func find(pid: pid_t, windowID: CGWindowID) -> AXWindow? {
         windows(of: pid).first { $0.windowID == windowID }
     }

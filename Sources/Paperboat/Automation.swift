@@ -441,6 +441,10 @@ final class Automation {
             // Paperboat Host next to the real one).
             app.settings.canShare = true
             app.settings.sharing = true
+        } else if let state = step["pairingPassword"] as? String {
+            // For a picture: "choosing" one, one "set", or "none".
+            app.settings.choosingPassword = state == "choosing"
+            app.settings.hasPairingPassword = state == "set"
         } else if let name = step["switch"] as? String, let which = SettingsModel.Switch(rawValue: name) {
             app.setSetting(which, step["on"] as? Bool ?? true)
         } else if let style = step["listStyle"] as? String {

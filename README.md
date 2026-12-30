@@ -94,8 +94,8 @@ When you bring over the first window, Paperboat Host creates a virtual display o
 <td width="60%" align="center"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/choose-en-dark.png"><img src=".github/assets/choose-en-light.png" alt="Paperboat displaying nearby Macs that are sharing their windows" width="440"></picture></td>
 </tr>
 <tr>
-<td width="40%" valign="middle"><h3>3&ensp;Pair and pick a window</h3>Check that both Macs show the same six-digit code and click Allow on the other Mac. Then click any window in the list to bring it over.</td>
-<td width="60%" align="center"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/pair-en-dark.png"><img src=".github/assets/pair-en-light.png" alt="The six-digit pairing code shown on both Macs" width="440"></picture></td>
+<td width="40%" valign="middle"><h3>3&ensp;Pair and pick a window</h3>Enter the six-digit code shown on the other Mac. Then click any window in the list to bring it over.</td>
+<td width="60%" align="center"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/pair-en-dark.png"><img src=".github/assets/pair-en-light.png" alt="Entering the six-digit pairing code shown on the other Mac" width="440"></picture></td>
 </tr>
 </table>
 
@@ -147,7 +147,7 @@ Nothing is sent to us. Paperboat has no accounts, no servers of ours in between,
 <summary><b>How is the connection secured?</b></summary>
 <br>
 
-The first time you connect, both Macs display the same six-digit code and you click Allow on the Mac with the windows. The two Macs then establish a shared key that never crosses the network and stays on each Mac in files only your user account can read. All traffic—picture, sound, clicks, keys, clipboard, and microphone—is encrypted with TLS. Paired Macs are listed in Paperboat Host's menu and can be removed at any time.
+The first time you connect, you enter the six-digit code shown on the Mac with the windows, or a pairing password set in Paperboat's settings on that Mac ("Pair with a Password"). The two Macs then establish a shared key that never crosses the network and stays on each Mac in files only your user account can read. All traffic—picture, sound, clicks, keys, clipboard, and microphone—is encrypted with TLS. Paired Macs are listed in Paperboat Host's menu and can be removed at any time.
 
 </details>
 

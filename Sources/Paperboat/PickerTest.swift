@@ -10,7 +10,8 @@ import PaperboatKit
 ///
 ///     {"wait": 1.0}
 ///     {"state": {"status": "choosing" | "connecting" | "failed" | "replaced"
-///                | "contacting" | "confirming", "reason": "…", "code": "123456",
+///                | "contacting" | "confirming" | "askingNumber"
+///                | "askingPassword", "reason": "…", "code": "123456", "left": 2,
 ///                "host": "Mac mini", "address": "mac-mini.local",
 ///                "sharing": true, "sharingReady": false}}
 ///     {"press": "connect" | "pair" | "cancel" | "takeBack" | "searchAgain"
@@ -44,6 +45,7 @@ final class PickerTest {
         model.onChoose = { Log.info("picker-test: would connect to \($0.name) at \($0.address)") }
         model.onPair = { Log.info("picker-test: would pair with \($0)") }
         model.onCancelPairing = { Log.info("picker-test: would cancel pairing") }
+        model.onEnterPairing = { Log.info("picker-test: would pair with \($0.count) characters") }
         model.onSearchAgain = { Log.info("picker-test: would look for hosts again") }
         model.onOpenLocalNetworkSettings = { Log.info("picker-test: would open \(HostSearch.localNetworkSettingsURL.absoluteString)") }
         model.onOpenTailscale = { Log.info("picker-test: would open Tailscale") }
@@ -97,6 +99,8 @@ final class PickerTest {
         case "replaced": model.status = .replaced
         case "contacting": model.status = .pairing(.contacting(host))
         case "confirming": model.status = .pairing(.confirming(code: state["code"] as? String ?? "000000", host: host))
+        case "askingNumber": model.status = .pairing(.asking(.number, host: host, left: state["left"] as? Int))
+        case "askingPassword": model.status = .pairing(.asking(.password, host: host, left: state["left"] as? Int))
         default: model.status = .choosing
         }
         if let sharing = state["sharing"] as? Bool { model.sharing = sharing }

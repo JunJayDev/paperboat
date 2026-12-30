@@ -4,13 +4,13 @@
 
 Paperboat collects no information about you. Its apps have no accounts, send nothing to us and contain no analytics or tracking. This policy says what they keep, and where.
 
-<sub>Updated 23 December 2026</sub>
+<sub>Updated 30 December 2026</sub>
 
 ## Between your devices
 
 Your devices connect to each other, over your local network or over Tailscale. No server of ours is in between, and we never see what you do.
 
-The first time, two devices are paired: both show the same six-digit code, and you allow the pairing on the Mac that has the windows. After that, everything they send each other is encrypted with TLS: the picture, sound, clicks, keys, the clipboard, the microphone and the files you send, open or download.
+The first time, two devices are paired: the Mac that has the windows shows a six-digit code that you enter on the other device, or you pair with a password set on that Mac. After that, everything they send each other is encrypted with TLS: the picture, sound, clicks, keys, the clipboard, the microphone and the files you send, open or download.
 
 Apple Watch reaches a Mac through your iPhone: the iPhone passes the watch's requests and the pictures of your windows along, and the watch keeps no pictures once the app is closed. For the watch face, it keeps the name of the Mac you last looked at, the name of the app in front, and the time.
 

@@ -120,6 +120,9 @@ final class PickerModel: ObservableObject {
         case contacting(String)
         /// The number both Macs show, for the host's user to compare.
         case confirming(code: String, host: String)
+        /// The host's number or password, to be typed here. `left`: how many
+        /// more tries, after a wrong one.
+        case asking(PairingAsk, host: String, left: Int?)
     }
 
     @Published var status: Status = .connecting
@@ -211,6 +214,8 @@ final class PickerModel: ObservableObject {
     var onShowAway: (() -> Void)?
     var onPair: ((String) -> Void)?
     var onCancelPairing: (() -> Void)?
+    /// What was typed for `Pairing.asking`.
+    var onEnterPairing: ((String) -> Void)?
     /// Opens the Tailscale app, or the page to get it from.
     var onOpenTailscale: (() -> Void)?
     var onCheckTailscale: (() -> Void)?
@@ -518,6 +523,9 @@ struct PickerView: View {
                         .keyboardShortcut(.cancelAction)
                 }
             }
+        case .asking(let asks, let host, let left):
+            PairingEntry(asks: asks, host: host, left: left, enter: { model.onEnterPairing?($0) },
+                         cancel: { model.onCancelPairing?() })
         }
     }
 
@@ -1091,29 +1099,121 @@ private struct WaitingScreen<Actions: View>: View {
     }
 }
 
-/// The six digits both Macs show, large, in a monospaced face, in two
-/// groups of three.
+/// The other Mac's number or password, typed here to pair with it. The
+/// number goes off with its last digit.
+private struct PairingEntry: View {
+    let asks: PairingAsk
+    let host: String
+    let left: Int?
+    let enter: (String) -> Void
+    let cancel: () -> Void
+    @State private var text = ""
+    /// Typed and on its way to the other Mac.
+    @State private var sent = false
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        CenteredScreen {
+            switch asks {
+            case .number: number
+            case .password: password
+            }
+        } title: {
+            L("与 \(host) 配对", "Pair with \(host)")
+        } line: {
+            line
+        } actions: {
+            HStack(spacing: 12) {
+                Button(L("取消", "Cancel"), action: cancel)
+                    .buttonStyle(.secondary)
+                    .keyboardShortcut(.cancelAction)
+                if asks == .password {
+                    Button(L("配对", "Pair"), action: send)
+                        .buttonStyle(.prominent)
+                        .keyboardShortcut(.defaultAction)
+                        .disabled(text.isEmpty || sent)
+                }
+            }
+        }
+        .onAppear { focused = true }
+        .onChange(of: left) {
+            text = ""
+            sent = false
+            focused = true
+        }
+    }
+
+    private var line: String {
+        switch (asks, left) {
+        case (.number, nil): L("请输入那台 Mac 上显示的数字。", "Enter the number shown on that Mac.")
+        case (.number, _): L("数字不对，请重新输入。", "That number isn’t right. Try again.")
+        case (.password, nil): L("请输入那台 Mac 的配对密码。", "Enter that Mac’s pairing password.")
+        case (.password, _): L("密码不对，请重新输入。", "That password isn’t right. Try again.")
+        }
+    }
+
+    private var number: some View {
+        CodeDigits(code: text.padding(toLength: 6, withPad: " ", startingAt: 0), next: focused && !sent ? text.count : nil)
+            .opacity(sent ? 0.5 : 1)
+            .overlay {
+                // Takes the keys; the boxes show them.
+                TextField("", text: $text)
+                    .textFieldStyle(.plain)
+                    .foregroundStyle(.clear)
+                    .tint(.clear)
+                    .focused($focused)
+                    .accessibilityLabel(L("请输入那台 Mac 上显示的数字。", "Enter the number shown on that Mac."))
+            }
+            .onChange(of: text) {
+                let digits = String(text.filter { $0.isASCII && $0.isNumber }.prefix(6))
+                if digits != text { return text = digits }
+                if digits.count == 6 { send() }
+            }
+    }
+
+    private var password: some View {
+        SecureField(L("密码", "Password"), text: $text)
+            .textFieldStyle(.plain)
+            .font(.system(size: 17))
+            .focused($focused)
+            .disabled(sent)
+            .padding(.horizontal, 14)
+            .frame(width: 300, height: 44)
+            .cardSurface()
+    }
+
+    private func send() {
+        guard !sent, !text.isEmpty else { return }
+        sent = true
+        enter(text)
+    }
+}
+
+/// The six digits of a pairing, large, in a monospaced face, in two groups
+/// of three.
 private struct CodeDigits: View {
     let code: String
+    /// The box the next digit goes into, while they are typed.
+    var next: Int?
 
     var body: some View {
         let digits = Array(code)
         HStack(spacing: 14) {
-            group(digits.prefix(3))
-            group(digits.dropFirst(3))
+            group(digits.prefix(3), from: 0)
+            group(digits.dropFirst(3), from: 3)
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text(PairingCode.display(code)))
     }
 
-    private func group(_ digits: ArraySlice<Character>) -> some View {
+    private func group(_ digits: ArraySlice<Character>, from first: Int) -> some View {
         HStack(spacing: 6) {
-            ForEach(Array(digits.enumerated()), id: \.offset) { _, digit in
+            ForEach(Array(digits.enumerated()), id: \.offset) { place, digit in
                 Text(String(digit))
                     .font(.system(size: 40, weight: .semibold, design: .monospaced))
                     .foregroundStyle(MacLook.accent)
                     .frame(width: 46, height: 60)
-                    .cardSurface()
+                    .cardSurface(highlighted: next == first + place)
             }
         }
     }

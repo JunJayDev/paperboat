@@ -26,7 +26,8 @@ WORK=$(cd "$WORK" && pwd)
 command -v ffmpeg > /dev/null || { echo "readme-demo: ffmpeg is needed (brew install ffmpeg)" >&2; exit 1; }
 Scripts/build.sh
 BIN=$(swift build -c release --show-bin-path)
-swiftc -O -o "$WORK/readme-demo" Scripts/readme-demo.swift
+cp Scripts/readme-demo.swift "$WORK/main.swift"   # two files: the one with the script has to be main.swift
+swiftc -O -o "$WORK/readme-demo" "$WORK/main.swift" Sources/PaperboatKit/PaperboatGlyph.swift
 for appearance in light dark; do
     dir="$WORK/$appearance"
     mkdir -p "$dir"

@@ -32,9 +32,16 @@ final class MockSoundRemote {
         App(pid: 302, name: "Safari", bundleID: "com.apple.Safari", path: "/Applications/Safari.app"),
         App(pid: 303, name: "Podcasts", bundleID: "com.apple.podcasts", path: "/System/Applications/Podcasts.app"),
     ]
+    /// The store pictures' Mac (`--demo-windows`) is a Mac Studio.
+    private static let ownSpeakers: String = {
+        let arguments = CommandLine.arguments
+        guard arguments.contains("--demo-windows") else { return "MacBook Pro Speakers" }
+        let chinese = arguments.firstIndex(of: "--demo-language").map { arguments.count > $0 + 1 && arguments[$0 + 1] == "zh" } ?? false
+        return chinese ? "Mac Studio扬声器" : "Mac Studio Speakers"
+    }()
     private var playing: Set<Int32> = [301, 302]
     private var state = SoundState(volume: 0.5, muted: false, output: "mock-speakers", outputs: [
-        SoundOutput(id: "mock-speakers", name: "MacBook Pro Speakers"),
+        SoundOutput(id: "mock-speakers", name: MockSoundRemote.ownSpeakers),
         SoundOutput(id: "mock-airpods", name: "AirPods Pro"),
         SoundOutput(id: "mock-display", name: "Studio Display Speakers"),
     ])

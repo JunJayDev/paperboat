@@ -35,7 +35,9 @@ final class HostApp: NSObject, NSApplicationDelegate {
         // with made-up values and does nothing else. For looking at it; with
         // a path, it writes a picture of the question there and quits.
         if let i = CommandLine.arguments.firstIndex(of: "--pairing-prompt-test") {
-            let prompt = PairingPrompt(clientName: "MacBook Pro", code: "123456") { allow in
+            // With `--compare`, the question an older device gets.
+            let typed = !CommandLine.arguments.contains("--compare")
+            let prompt = PairingPrompt(clientName: "MacBook Pro", code: "123456", typed: typed) { allow in
                 Log.info("pairing-prompt-test: \(allow ? "allowed" : "refused")")
                 NSApp.terminate(nil)
             }
@@ -488,7 +490,8 @@ final class HostApp: NSObject, NSApplicationDelegate {
 extension HostApp {
     /// For tests, which have nobody at this Mac to press the button: started
     /// with `--pairing-signal`, the host takes SIGUSR2 as "allow" for the
-    /// pairing question on screen. Never on otherwise.
+    /// pairing question on screen, and asks it of every device rather than
+    /// have the number typed there. Never on otherwise.
     func installPairingSignal() {
         guard CommandLine.arguments.contains("--pairing-signal") else { return }
         signal(SIGUSR2, SIG_IGN)
@@ -540,15 +543,15 @@ extension HostApp: NSMenuDelegate {
     /// only someone at this Mac can compare the numbers.
     private func ask(_ request: PairingRequest) {
         pairingPrompt?.close()
-        Log.info("pairing: asking the user about \(request.clientName), number \(request.code)")
-        let prompt = PairingPrompt(clientName: request.clientName, code: request.code) { [weak self] allow in
+        Log.info("pairing: showing the user a number for \(request.clientName), \(request.isTyped ? "typed there" : "\(request.code) on both")")
+        let prompt = PairingPrompt(clientName: request.clientName, code: request.code, typed: request.isTyped) { [weak self] allow in
             self?.pairingPrompt = nil
             request.answer(allow)
         }
-        // The client gives up after a while; the question goes with it.
-        request.onCancel = { [weak self, weak prompt] in
+        // The number was typed, or the client gave up.
+        request.onOver = { [weak self, weak prompt] in
             guard let self, let prompt, self.pairingPrompt === prompt else { return }
-            Log.info("pairing: the other Mac gave up; the question is taken down")
+            Log.info("pairing: \(request.clientName) is done with the number; it is taken down")
             self.pairingPrompt = nil
             prompt.close()
         }

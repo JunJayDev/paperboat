@@ -1,7 +1,7 @@
 # Scripts/package.sh records the version and SHA-256 of the signed disk image.
 cask "paperboat" do
-  version "0.9.1"
-  sha256 "aa8571bc316dbc2329cf7a76b1a9e0bbc565097155b463c5572a3752b123515b"
+  version "0.9.2"
+  sha256 "3fb10da99d002e7d54e7b0fe74672368afb2541dd01d18f8b8cd08c894b583f3"
 
   url "https://github.com/JunJayDev/paperboat/releases/download/v#{version}/Paperboat-#{version}.dmg"
   name "Paperboat"

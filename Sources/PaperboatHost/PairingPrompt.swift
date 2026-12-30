@@ -1,7 +1,9 @@
 import AppKit
 import PaperboatKit
 
-/// The question the host asks when another Mac wants to pair.
+/// What the host shows when another device wants to pair: the number to type
+/// there, or, for a device from before that could be, the question whether the
+/// numbers are the same.
 ///
 /// A window of its own, not a modal alert. A modal loop started from the main
 /// queue keeps that queue from running anything else for as long as it is up,
@@ -15,7 +17,9 @@ final class PairingPrompt: NSObject, NSWindowDelegate {
     private let panel: NSPanel
     private var decide: ((Bool) -> Void)?
 
-    init(clientName: String, code: String, decide: @escaping (Bool) -> Void) {
+    /// `typed`: the number is typed on the other device, so there is nothing
+    /// to allow here.
+    init(clientName: String, code: String, typed: Bool, decide: @escaping (Bool) -> Void) {
         self.decide = decide
         panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 360, height: 300),
                         styleMask: [.titled, .closable, .nonactivatingPanel], backing: .buffered, defer: false)
@@ -32,7 +36,9 @@ final class PairingPrompt: NSObject, NSWindowDelegate {
         let title = NSTextField(wrappingLabelWithString: L("\(clientName) 想和这台 Mac 配对", "\(clientName) wants to pair with this Mac"))
         title.font = .boldSystemFont(ofSize: 14)
         title.alignment = .center
-        let detail = NSTextField(wrappingLabelWithString: L("只有两台 Mac 上显示的数字相同时，才点允许。配对后，那台 Mac 可以看到并操作这台 Mac 上的窗口。", "Click Allow only if both Macs show the same number. Once paired, that Mac can see and control the windows on this Mac."))
+        let detail = NSTextField(wrappingLabelWithString: typed
+            ? L("请在该设备上输入这个数字。", "Enter this number on that device.")
+            : L("只有两台 Mac 上显示的数字相同时，才点允许。配对后，那台 Mac 可以看到并操作这台 Mac 上的窗口。", "Click Allow only if both Macs show the same number. Once paired, that Mac can see and control the windows on this Mac."))
         detail.font = .systemFont(ofSize: 12)
         detail.textColor = .secondaryLabelColor
         detail.alignment = .center
@@ -46,7 +52,7 @@ final class PairingPrompt: NSObject, NSWindowDelegate {
             button.controlSize = .large
             button.widthAnchor.constraint(greaterThanOrEqualToConstant: 110).isActive = true
         }
-        let buttons = NSStackView(views: [refuse, allow])
+        let buttons = NSStackView(views: typed ? [refuse] : [refuse, allow])
         buttons.spacing = 12
 
         let stack = NSStackView(views: [title, detail, number, buttons])

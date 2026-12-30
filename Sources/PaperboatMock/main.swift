@@ -17,7 +17,9 @@ import Network
 // newest replacing the one before, as a host before several devices did.
 //
 // Pairing: --pair-delay <seconds> is how long its user takes to allow it
-// (1); --pairing-only takes no shared secret, so every new device pairs;
+// (1), as an older host's does; --pair-number <digits> has the client's user
+// type this number instead, --pair-password <text> this password;
+// --pairing-only takes no shared secret, so every new device pairs;
 // --state <dir> keeps its identity and pairings there instead of in the
 // temporary folder, so a new folder is a Mac no device has paired with.
 //
@@ -53,6 +55,8 @@ import Network
 //                             and windows.json into <dir> and exits, without
 //                             serving anything (Scripts/readme-demo.sh);
 //   --demo-size 350x258       with it, every window that size, in points
+//   --demo-windows <dir>      instead, the pictures in <dir> as windows, at
+//                             their own size (its windows.json names them)
 //   --first-frame-delay <s>   send the initial layout immediately, but hold
 //                             back its picture to exercise slow first decode
 //   --move-reply early|late|refused
@@ -291,7 +295,11 @@ final class MockHost {
         listener.onConnection = { [weak self] nw in self?.accept(nw) }
         listener.onReady = { port in print("mock: listening on port \(port)") }
         listener.start(keys: keys())
+        if let typed {
+            pairing.typed = { typed }
+        }
         pairing.onRequest = { [weak self] request in
+            if request.isTyped { return print("mock: pairing asked by \(request.clientName), number \(request.code); to be typed there") }
             print("mock: pairing asked by \(request.clientName), number \(request.code); allowing")
             self?.queue.asyncAfter(deadline: .now() + (self?.pairDelay ?? 1)) { request.answer(true) }
         }
@@ -321,6 +329,8 @@ final class MockHost {
     /// --pairing-only: the secret is not taken, so every new device pairs,
     /// as with a Mac that was never set up from here.
     var pairingOnly = false
+    /// --pair-number, --pair-password.
+    var typed: PairingResponder.Typed?
 
     private func accept(_ nw: NWConnection) {
         let connection = PaperboatConnection(nw, queue: queue)
@@ -944,6 +954,9 @@ final class MockHost {
             let x = point.x + size.width <= stage.maxX ? point.x : point.x - size.width
             let y = point.y + size.height <= stage.maxY ? point.y : max(stage.minY, point.y - size.height)
             client.menu = (CGRect(x: x, y: y, width: size.width, height: size.height), windows[index].id)
+            // Its outline, as the host sends one: until then a client leaves
+            // the view where it is.
+            client.send(.shape(WindowShape(windowID: 900, side: 0, scale: scale, alpha: Data())))
         } else {
             windows[index].marks.append((local, label ?? (count > 1 ? "×\(count)" : "●")))
             if windows[index].marks.count > 60 { windows[index].marks.removeFirst() }
@@ -1269,9 +1282,15 @@ if let directory = option("--demo-pictures") {
         exit(1)
     }
 }
-let demo = arguments.contains("--demo")
+let pictureWindows: DemoWindows? = option("--demo-windows").map {
+    do { return try DemoWindows(folder: URL(fileURLWithPath: $0, isDirectory: true)) } catch {
+        print("mock: could not read the windows in \($0): \(error)")
+        exit(1)
+    }
+}
+let demo = pictureWindows ?? (arguments.contains("--demo")
     ? DemoWindows(dark: option("--appearance") == "dark", language: option("--demo-language"), set: windowSet,
-                  font: option("--demo-font").flatMap(Double.init)) : nil
+                  font: option("--demo-font").flatMap(Double.init)) : nil)
 do {
     let host = try MockHost(port: port, name: option("--name") ?? (demo == nil ? "Paperboat Mock" : "Mac mini"),
                             advertise: advertised, sound: sound, demo: demo, state: stateDirectory)
@@ -1281,6 +1300,8 @@ do {
     // --pair-delay <seconds>: how long the mock's user takes to allow pairing.
     host.pairDelay = option("--pair-delay").flatMap(Double.init) ?? 1
     host.pairingOnly = arguments.contains("--pairing-only")
+    host.typed = option("--pair-password").map { .password(PairingPassword.secret($0, hostID: host.identity.id)) }
+        ?? option("--pair-number").map { .number($0) }
     host.single = arguments.contains("--single")
     host.copiesFiles = arguments.contains("--copied-files")
     host.firstFrameDelay = option("--first-frame-delay").flatMap(Double.init) ?? 0

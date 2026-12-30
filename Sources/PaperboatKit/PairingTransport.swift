@@ -24,17 +24,29 @@ enum PairingTransport {
     }
 }
 
-/// A pairing request waiting for the host's user.
+/// A pairing request the host's user is shown.
 public final class PairingRequest {
     public let clientName: String
     public let code: String
+    /// The number is typed on the client: the host's user has only to read
+    /// it, and may refuse. Otherwise they compare the two and allow it.
+    public let isTyped: Bool
     fileprivate var decide: ((Bool) -> Void)?
-    /// Called on the server's queue if the client goes away first.
-    public var onCancel: (() -> Void)?
+    /// Called on the server's queue when the request needs no showing any
+    /// more without an answer from here: the number was typed, or the client
+    /// went away.
+    public var onOver: (() -> Void)?
 
-    fileprivate init(clientName: String, code: String) {
+    fileprivate init(clientName: String, code: String, isTyped: Bool) {
         self.clientName = clientName
         self.code = code
+        self.isTyped = isTyped
+    }
+
+    fileprivate func end() {
+        guard decide != nil else { return }
+        decide = nil
+        onOver?()
     }
 
     /// Call on the server's queue. Only the first answer counts.
@@ -50,6 +62,8 @@ public final class PairingRequest {
 public final class PairingServer {
     /// Longer than the client waits, so the client is the one to give up.
     public static let timeout: TimeInterval = 90
+    /// The same where the client's user types.
+    static let typingTimeout: TimeInterval = PairingClient.typingTimeout + 30
 
     private let identity: DeviceIdentity
     private let store: PairingStore
@@ -69,6 +83,17 @@ public final class PairingServer {
     public var onReady: ((UInt16) -> Void)?
     public var onRequest: ((PairingRequest) -> Void)?
     public var onPaired: ((PairedDevice) -> Void)?
+
+    /// What a client that can ask its user is told to ask for, for each
+    /// pairing anew. Nil: numbers are compared and allowed here, as with
+    /// clients that cannot ask.
+    public var typed: (() -> PairingResponder.Typed?)?
+    private var limit = PairingLimit()
+
+    /// The host's own: its password if one is set, else a number to show.
+    public static func usual(password: Data? = PairingPassword.kept()) -> PairingResponder.Typed {
+        password.map { .password($0) } ?? .number(PairingCode.random())
+    }
 
     /// Port 0 picks a free one.
     public init(identity: DeviceIdentity, store: PairingStore, port: UInt16 = Paperboat.pairingPort,
@@ -99,7 +124,13 @@ public final class PairingServer {
         let connection = PaperboatConnection(nw, queue: queue)
         connection.frameLimit = PairingTransport.frameLimit
         silent.append(connection)
-        let responder = PairingResponder(identity: identity, store: store)
+        let responder = PairingResponder(identity: identity, store: store, typed: typed?())
+        responder.onTry = { [weak self] right in
+            Log.info("pairing: what was typed is \(right ? "right" : "wrong")")
+            guard let self else { return }
+            right ? self.limit.right() : self.limit.wrong()
+            if right { self.request?.end() }
+        }
 
         connection.onFrame = { [weak self, weak connection] kind, data in
             guard let self, let connection else { return }
@@ -112,6 +143,11 @@ public final class PairingServer {
                 // The asker hangs up, or the wait for silent ones does.
                 return connection.send(PairingMessage.identity(deviceID: self.identity.id, name: self.identity.name))
             }
+            if case .begin(_, _, _, true) = message, self.current !== connection, let seconds = self.limit.wait() {
+                Log.info("pairing: \(nw.endpoint) turned away for \(seconds) s, too many wrong tries")
+                // As with `identify`: no pairing, and the client hangs up.
+                return connection.send(PairingMessage.wait(seconds: seconds))
+            }
             if self.current !== connection {
                 self.silent.removeAll { $0 === connection }
                 guard self.current == nil else {
@@ -120,7 +156,9 @@ public final class PairingServer {
                 }
                 Log.info("pairing: request from \(nw.endpoint)")
                 self.current = connection
-                self.queue.asyncAfter(deadline: .now() + Self.timeout) { [weak self, weak connection] in
+                var patience = Self.timeout
+                if case .begin(_, _, _, true) = message { patience = Self.typingTimeout }
+                self.queue.asyncAfter(deadline: .now() + patience) { [weak self, weak connection] in
                     guard let self, let connection, self.current === connection else { return }
                     Log.info("pairing: timed out")
                     connection.cancel()
@@ -132,12 +170,18 @@ public final class PairingServer {
                 Log.info("pairing: \(error); closing")
                 return connection.cancel()
             }
+            if responder.isOver, responder.paired == nil {
+                // Its last try was wrong. It hangs up when it has read that.
+                self.request?.end()
+                return self.queue.asyncAfter(deadline: .now() + 2) { [weak connection] in connection?.cancel() }
+            }
             if let device = responder.paired {
                 Log.info("pairing: paired with \(device.name) (\(device.id))")
                 connection.cancel()
                 self.onPaired?(device)
             } else if let code = responder.code, self.request == nil {
-                let request = PairingRequest(clientName: responder.clientName ?? "Mac", code: code)
+                let request = PairingRequest(clientName: responder.clientName ?? "Mac", code: code,
+                                             isTyped: responder.asks != nil)
                 request.decide = { [weak connection] accept in
                     guard let connection, let reply = responder.answer(accept: accept) else { return }
                     Log.info("pairing: the user \(accept ? "allowed" : "refused") it")
@@ -159,13 +203,9 @@ public final class PairingServer {
             self.silent.removeAll { $0 === connection }
             guard self.current === connection else { return }
             self.current = nil
-            if let request = self.request {
-                self.request = nil
-                if request.decide != nil {
-                    request.decide = nil
-                    request.onCancel?()
-                }
-            }
+            let request = self.request
+            self.request = nil
+            request?.end()
         }
         // Whoever connects and says nothing is not kept for long.
         queue.asyncAfter(deadline: .now() + 10) { [weak self, weak connection] in
@@ -181,25 +221,36 @@ public final class PairingServer {
 public final class PairingClient {
     /// How long the host's user has to compare the numbers.
     public static let timeout: TimeInterval = 60
+    /// How long this device's user has for each try: the Mac may be in
+    /// another room.
+    public static let typingTimeout: TimeInterval = 180
 
     public let host: String
-    private let initiator: PairingInitiator
+    private let identity: DeviceIdentity
+    private let store: PairingStore
+    private lazy var initiator = PairingInitiator(identity: identity, store: store, types: onAsk != nil)
     private let connection: PaperboatConnection
     private let queue: DispatchQueue
     private var finished = false
+    private var deadline = 0
     /// Set once our last message is sent; the host closes when it has it.
     private var device: PairedDevice?
 
     /// All called on `queue`. `onCode` comes first, with the number to show
     /// and the host's name; `onFinished` comes once.
     public var onCode: ((String, String) -> Void)?
+    /// Set before `start` by whoever can ask the user to type: comes instead
+    /// of `onCode`, with what the host wants typed and its name, and again
+    /// after a wrong try, with how many are left. `enter` answers it.
+    public var onAsk: ((PairingAsk, String, Int?) -> Void)?
     public var onFinished: ((Result<PairedDevice, Error>) -> Void)?
 
     public init(host: String, port: UInt16 = Paperboat.pairingPort, identity: DeviceIdentity,
                 store: PairingStore, queue: DispatchQueue = .main) {
         self.host = host
         self.queue = queue
-        initiator = PairingInitiator(identity: identity, store: store)
+        self.identity = identity
+        self.store = store
         let nw = NWConnection(host: NWEndpoint.Host(host), port: NWEndpoint.Port(rawValue: port) ?? .any,
                               using: PairingTransport.parameters())
         connection = PaperboatConnection(nw, queue: queue)
@@ -223,6 +274,9 @@ public final class PairingClient {
                     self.queue.asyncAfter(deadline: .now() + 3) { [weak self] in self?.finish(.success(device)) }
                 } else if let code = self.initiator.code {
                     self.onCode?(code, self.initiator.hostName ?? self.host)
+                } else if let asks = self.initiator.asks, reply == nil {
+                    self.giveUp(after: Self.typingTimeout)
+                    self.onAsk?(asks, self.initiator.hostName ?? self.host, self.initiator.triesLeft)
                 }
             } catch {
                 self.finish(.failure(error))
@@ -236,11 +290,27 @@ public final class PairingClient {
                 self.finish(.failure(error ?? PairingError.interrupted))
             }
         }
-        queue.asyncAfter(deadline: .now() + timeout) { [weak self] in
-            guard let self, self.device == nil else { return }
+        giveUp(after: timeout)
+        connection.start()
+    }
+
+    /// Replaces an earlier deadline.
+    private func giveUp(after timeout: TimeInterval) {
+        deadline += 1
+        queue.asyncAfter(deadline: .now() + timeout) { [weak self, deadline] in
+            guard let self, self.device == nil, self.deadline == deadline else { return }
             self.finish(.failure(PairingError.timedOut))
         }
-        connection.start()
+    }
+
+    /// What the user typed when asked (`onAsk`).
+    public func enter(_ text: String) {
+        guard !finished else { return }
+        do {
+            if let message = try initiator.enter(text) { connection.send(message) }
+        } catch {
+            finish(.failure(error))
+        }
     }
 
     public func cancel() {

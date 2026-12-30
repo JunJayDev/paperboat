@@ -24,6 +24,11 @@ final class SettingsModel: ObservableObject {
     /// A window held against the edge that faces the Mac using this Mac's
     /// windows opens there.
     @Published var handOver = true
+    /// Other devices pair with this Mac by a password set here, not by a
+    /// number on its screen.
+    @Published var hasPairingPassword = false
+    /// A new one is being typed.
+    @Published var choosingPassword = false
     /// A release build with an update feed.
     @Published var hasUpdates = false
     let version = AppBundle.version
@@ -32,6 +37,8 @@ final class SettingsModel: ObservableObject {
     var onMicrophoneHelp: (() -> Void)?
     var onHostSettings: (() -> Void)?
     var onCheckForUpdates: (() -> Void)?
+    /// A new password for pairing, or nil for none.
+    var onPairingPassword: ((String?) -> Void)?
 
     func value(_ which: Switch) -> Bool {
         switch which {
@@ -49,7 +56,8 @@ final class SettingsModel: ObservableObject {
         ["closeSendsBack": closeSendsBack, "dockTiles": dockTiles, "playSound": playSound,
          "shareMicrophone": shareMicrophone, "microphoneStatus": microphoneStatus ?? "",
          "microphoneNeedsHelp": microphoneNeedsHelp, "canShare": canShare, "sharing": sharing,
-         "sharingStatus": sharingStatus ?? "", "handOver": handOver, "hasUpdates": hasUpdates]
+         "sharingStatus": sharingStatus ?? "", "handOver": handOver, "hasPairingPassword": hasPairingPassword,
+         "hasUpdates": hasUpdates]
     }
 }
 
@@ -97,6 +105,7 @@ struct SettingsView: View {
                         }
                     }
                     if model.sharing {
+                        PairingPasswordRows(model: model)
                         toggle(.handOver, L("拖动窗口跨过屏幕边缘", "Drag Windows Across Screen Edge"),
                                note: L("通过标题栏将窗口拖到朝向已连接 Mac 的屏幕边缘并停留片刻，即可在那台 Mac 的对应边缘打开。使用通用控制时，按“系统设置”>“显示器”中的排列判断方向；使用其他鼠标共享软件时，会在指针首次移至另一台 Mac 时自动识别。",
                                        "Drag a window by its title bar to the screen edge facing the connected Mac and pause briefly to open it there. With Universal Control, Paperboat uses your arrangement in System Settings > Displays; with other mouse-sharing apps, it detects the edge automatically the first time your pointer moves to the other Mac."))
@@ -144,6 +153,56 @@ struct SettingsView: View {
             trailing()
         }
         .font(.callout)
+    }
+}
+
+/// The switch for pairing by a password, and the password itself while it is
+/// being chosen. What is kept cannot be shown again (`PairingPassword`).
+private struct PairingPasswordRows: View {
+    @ObservedObject var model: SettingsModel
+    @State private var text = ""
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        Toggle(isOn: Binding(get: { model.hasPairingPassword || model.choosingPassword }, set: { on in
+            if on { choose() } else { finish(nil) }
+        })) {
+            Text(L("使用密码配对", "Pair with a Password"))
+            Text(L("新设备输入此密码即可配对，无需输入此 Mac 上显示的数字。",
+                   "New devices pair by entering this password instead of a number shown on this Mac."))
+        }
+        .toggleStyle(.switch)
+        if model.choosingPassword {
+            HStack(spacing: 8) {
+                TextField(L("新密码", "New Password"), text: $text,
+                          prompt: Text(L("至少 \(PairingPassword.shortest) 个字符", "At least \(PairingPassword.shortest) characters")))
+                    .focused($focused)
+                    .onSubmit(save)
+                Button(L("设定", "Set"), action: save)
+                    .disabled(!PairingPassword.isLongEnough(text))
+            }
+        } else if model.hasPairingPassword {
+            LabeledContent(L("配对密码", "Pairing Password")) {
+                Button(L("更改…", "Change…"), action: choose)
+            }
+        }
+    }
+
+    private func choose() {
+        text = ""
+        model.choosingPassword = true
+        focused = true
+    }
+
+    private func save() {
+        guard PairingPassword.isLongEnough(text) else { return }
+        finish(text)
+    }
+
+    private func finish(_ password: String?) {
+        model.choosingPassword = false
+        text = ""
+        if password != nil || model.hasPairingPassword { model.onPairingPassword?(password) }
     }
 }
 

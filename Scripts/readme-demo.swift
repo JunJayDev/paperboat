@@ -267,9 +267,20 @@ func symbol(_ name: String, size: Double, weight: NSFont.Weight = .regular) -> N
 }
 
 /// This Mac's status icons and the Mac mini's (no battery; Paperboat Host's own
-/// ferry is its only extra), nearest the clock first.
+/// boat is its only extra), nearest the clock first.
 let frontStatus = ["switch.2", "magnifyingglass", "wifi", "battery.75percent"]
-let miniStatus = ["switch.2", "magnifyingglass", "wifi", "ferry"]
+let miniStatus = ["switch.2", "magnifyingglass", "wifi", "paperboat"]
+
+/// Paperboat Host's own icon in the menu bar's ink.
+let hostGlyph: NSImage? = {
+    let glyph = PaperboatGlyph.menuBar()
+    return NSImage(size: glyph.size, flipped: false) { rect in
+        glyph.draw(in: rect)
+        ink.set()
+        rect.fill(using: .sourceAtop)
+        return true
+    }
+}()
 
 func drawMenuBar(_ titles: [String], status: [String]) {
     var x = 18.0
@@ -291,7 +302,7 @@ func drawMenuBar(_ titles: [String], status: [String]) {
     var right = width - 16 - clockSize.width
     (clock as NSString).draw(at: CGPoint(x: right, y: (menuBarHeight - clockSize.height) / 2), withAttributes: attributes)
     for name in status {
-        guard let icon = symbol(name, size: 13) else { continue }
+        guard let icon = name == "paperboat" ? hostGlyph : symbol(name, size: 13) else { continue }
         right -= 18 + icon.size.width
         draw(icon, in: CGRect(x: right, y: (menuBarHeight - icon.size.height) / 2, width: icon.size.width, height: icon.size.height))
     }
@@ -320,8 +331,8 @@ let pinned: [(NSImage, Bool)] = [
     (appIcon("/System/Applications/System Settings.app"), false),
     (appIcon(paperboatApp), true),
 ]
-/// Paperboat's Dock icon while another Mac's windows are here: the ferry coming
-/// bow first (ClientApp.showControlling).
+/// Paperboat's Dock icon while another Mac's windows are here: the same picture
+/// with a green light (ClientApp.showControlling).
 let controllingIcon = NSImage(contentsOfFile: paperboatApp + "/Contents/Resources/PaperboatControlling.png") ?? pinned[pinned.count - 1].0
 let trash = NSImage(named: NSImage.trashEmptyName) ?? appIcon("/System/Library/CoreServices/Dock.app")
 let iconSide = 50.0, slot = 56.0, dockPadding = 7.0

@@ -2,12 +2,14 @@
 # Makes a release of the Mac app in build/dist/:
 #
 #   Paperboat-<version>.dmg     Paperboat (with Paperboat Host inside) and a link to /Applications
+#   Paperboat.dmg               the same file under a name that stays: the website's and the
+#                               README's download buttons point at it, so every release needs it
 #   paperboat-appcast.xml       the update feed, signed with the update key
 #   ferry-appcast.xml           the same feed under the name copies of Ferry
 #                               (the app's name until 0.5.0) look for
 # and writes the disk image's version and checksum into Casks/paperboat.rb.
 #
-# Both go to $PAPERBOAT_DOWNLOADS (Support/Release.conf), side by side; Paperboat
+# They go to $PAPERBOAT_DOWNLOADS (Support/Release.conf), side by side; Paperboat
 # looks for updates there. Paperboat Host has no feed of its own: it is updated
 # with the Paperboat it lives in.
 #
@@ -159,6 +161,8 @@ https://github.com/*/releases/latest/download)
     echo "Casks/paperboat.rb: $PAPERBOAT_VERSION, $sum (copy it to the tap repository with the release)" ;;
 esac
 
+cp "$dmg" "$OUT/Paperboat.dmg"
+
 # The feed lists this release only: its disk image is the one next to it.
 cp "$dmg" "$work/feed/"
 "$SPARKLE_BIN/generate_appcast" "${KEY[@]}" --download-url-prefix "$PAPERBOAT_DOWNLOADS/" \
@@ -169,6 +173,6 @@ cp "$work/feed/appcast.xml" "$OUT/paperboat-appcast.xml"
 # sends the repository's former address on to the renamed one, so the same
 # feed under that name brings them this release.
 cp "$work/feed/appcast.xml" "$OUT/ferry-appcast.xml"
-echo "packaged: $dmg, $OUT/paperboat-appcast.xml, $OUT/ferry-appcast.xml"
+echo "packaged: $dmg, $OUT/Paperboat.dmg, $OUT/paperboat-appcast.xml, $OUT/ferry-appcast.xml"
 echo "release $PAPERBOAT_VERSION ($PAPERBOAT_BUILD) in $OUT/; it goes to $PAPERBOAT_DOWNLOADS/"
 [ -n "${PAPERBOAT_NOTARY_PROFILE:-}" ] || echo "not notarized: another Mac will refuse to open these until PAPERBOAT_NOTARY_PROFILE is given"
