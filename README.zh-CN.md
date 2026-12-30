@@ -14,7 +14,7 @@
 
 <p><a href="https://github.com/JunJayDev/paperboat/releases/latest/download/Paperboat.dmg"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/download-zh-dark.svg"><img src=".github/assets/download-zh-light.svg" alt="下载 Mac 版" height="52"></picture></a>&ensp;<a href="https://apps.apple.com/app/id6845955362"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/appstore-zh-dark.svg"><img src=".github/assets/appstore-zh-light.svg" alt="在 App Store 下载 iPhone 和 iPad 版" height="52"></picture></a></p>
 
-<p><sub>Mac 版免费且开源（macOS 15+，Apple 芯片）· iPhone / iPad 版在 App Store 免费观看（一次买断解锁完整操作）</sub></p>
+<p><sub>Mac 版免费且开源（macOS 15+，Apple 芯片）· iPhone / iPad 版在 App Store 免费观看（一次买断解锁完整操作） · Apple Vision Pro 版即将推出</sub></p>
 
 <br>
 
@@ -62,6 +62,19 @@ Paperboat 的 iPhone / iPad 版现已上架 [App Store](https://apps.apple.com/a
 - **定价**：免费下载、连接并查看窗口；一次买断完整访问权限（美区 $0.99，无订阅）即可在同账号的设备上解锁触控、打字、多窗口、画中画，以及手表上的控制。
 
 整个屏幕、声音、文件和 Apple Watch 功能需要 Mac 上装有 Paperboat 0.7.0 或更高版本。
+
+## Apple Vision Pro
+
+**即将上架 App Store。**在 Apple Vision Pro 上，每个 Mac 窗口都可独立摆放在房间里：正前方放 Xcode，左侧摆电子表格，右侧开终端，大小都能随意调整。这是一款原生应用，需要 visionOS 26 及以上。
+
+<p align="center"><img src=".github/assets/vision-windows.jpg" alt="在 Apple Vision Pro 上，电子表格、Xcode 与日记三个 Mac 窗口并排摆放在房间里" width="100%"></p>
+
+- **窗口自适应重排**：拖动边角缩放，Mac 应用即按新尺寸重新排版。单台 Mac 最多同时打开 4 个窗口。
+- **注视、捏合、输入**：注视并捏合即可点击，捏合并拖移即可滚动，捏合并按住触发右键，连捏两下并拖移可选中文字。
+- **先编辑，再发送**：在窗口下方的输入框中打字或听写，核对后将整段文字一次性发送至 Mac 应用。
+- **自定义按钮**：每个窗口下方都提供撤销、复制、粘贴和 Mac 应用菜单，还可将常用键盘快捷键添加为按钮。
+- **整个屏幕、声音与文件**：功能与 iPhone、iPad 版一致。
+- **定价**：免费查看窗口；一次买断完整访问权限，与 iPhone、iPad 版通用。
 
 ## 工作原理
 
@@ -182,7 +195,7 @@ Paperboat 通过 Sparkle 自动更新，大约每天检查一次，并在安装�
 <summary><b>Paperboat 收费吗？</b></summary>
 <br>
 
-Mac 版 Paperboat 完全免费且开源，采用 GPL-3.0 许可证。iPhone 与 iPad 版在 <a href="https://apps.apple.com/app/id6845955362">App Store</a> 免费下载，可免费连接和查看窗口；完整控制权限（触控、输入、多窗口与画中画）为一次性买断（美区 $0.99），无任何订阅。
+Mac 版 Paperboat 完全免费且开源，采用 GPL-3.0 许可证。iPhone 与 iPad 版在 <a href="https://apps.apple.com/app/id6845955362">App Store</a> 免费下载，可免费连接和查看窗口；完整控制权限（触控、输入、多窗口与画中画）为一次性买断（美区 $0.99），无任何订阅。同一次买断也将适用于即将推出的 Apple Vision Pro 版。
 
 </details>
 
@@ -219,4 +232,4 @@ Scripts/build.sh     # build and sign the apps into build/
 
 Paperboat 是采用 [GNU General Public License](LICENSE) 第 3 版许可协议的自由软件。
 
-<sub>Mac、macOS、iPhone、iPad、Apple Watch 和 App Store 是 Apple Inc. 的商标；Tailscale 和 BlackHole 归其各自所有者所有；Paperboat 与上述各方均无关联。</sub>
+<sub>Mac、macOS、iPhone、iPad、Apple Watch、Apple Vision Pro、visionOS 和 App Store 是 Apple Inc. 的商标；Tailscale 和 BlackHole 归其各自所有者所有；Paperboat 与上述各方均无关联。</sub>

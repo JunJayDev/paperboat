@@ -14,7 +14,7 @@
 
 <p><a href="https://github.com/JunJayDev/paperboat/releases/latest/download/Paperboat.dmg"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/download-en-dark.svg"><img src=".github/assets/download-en-light.svg" alt="Download for Mac" height="52"></picture></a>&ensp;<a href="https://apps.apple.com/app/id6845955362"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/appstore-en-dark.svg"><img src=".github/assets/appstore-en-light.svg" alt="Download on the App Store for iPhone and iPad" height="52"></picture></a></p>
 
-<p><sub>Mac: free &amp; open source (macOS 15+, Apple silicon) · iPhone &amp; iPad: free to view on the App Store, $0.99 once for full control</sub></p>
+<p><sub>Mac: free &amp; open source (macOS 15+, Apple silicon) · iPhone &amp; iPad: free to view on the App Store, $0.99 once for full control · Apple Vision Pro: coming soon</sub></p>
 
 <br>
 
@@ -62,6 +62,19 @@ Paperboat for iPhone and iPad is available on the [App Store](https://apps.apple
 - **Pricing**: Free to download, connect, and view windows. A single **$0.99** one-time purchase (Full Access) unlocks touch, typing, multi-window, Picture in Picture, and the controls on Apple Watch across your devices. No subscription.
 
 The entire screen, sound, files, and Apple Watch need Paperboat 0.7.0 or later on the Mac.
+
+## Apple Vision Pro
+
+**Coming soon to the App Store.** On Apple Vision Pro, each Mac window opens as a separate window in the room around you—Xcode in front of you, a spreadsheet on the left, a terminal on the right, each as large as you like. The app is built natively for visionOS 26 or later.
+
+<p align="center"><img src=".github/assets/vision-windows.jpg" alt="Three Mac windows—a spreadsheet, Xcode, and a journal—open side by side in a room on Apple Vision Pro" width="100%"></p>
+
+- **Windows that reflow**: Drag a corner to resize, and the Mac app adapts its layout to fit. Open up to four windows from a Mac at once.
+- **Look, pinch, type**: Look and pinch to click, pinch and drag to scroll, pinch and hold to right-click, and pinch twice and drag to select text.
+- **Write first, then send**: Type or dictate in a text field below the window, review it, and send the entire text to the Mac app at once.
+- **Custom buttons**: Undo, copy, paste, and the Mac app's menus sit below each window. Add buttons for the keyboard shortcuts you use most.
+- **Entire screen, sound & files**: Works the same as on iPhone and iPad.
+- **Pricing**: Viewing is free. Full Access is the same one-time purchase as on iPhone and iPad.
 
 ## How it works
 
@@ -182,7 +195,7 @@ The interface is available in English and Chinese. It displays in Chinese when a
 <summary><b>What does Paperboat cost?</b></summary>
 <br>
 
-Paperboat for Mac is completely free and open source under the GPL-3.0 license. Paperboat for iPhone and iPad is free to download on the <a href="https://apps.apple.com/app/id6845955362">App Store</a> to connect and view windows, with an optional $0.99 one-time purchase (Full Access) to unlock touch, typing, multi-window, and Picture in Picture—no subscription.
+Paperboat for Mac is completely free and open source under the GPL-3.0 license. Paperboat for iPhone and iPad is free to download on the <a href="https://apps.apple.com/app/id6845955362">App Store</a> to connect and view windows, with an optional $0.99 one-time purchase (Full Access) to unlock touch, typing, multi-window, and Picture in Picture—no subscription. The same purchase will also cover Paperboat for Apple Vision Pro, coming soon.
 
 </details>
 
@@ -219,4 +232,4 @@ Scripts/build.sh     # build and sign the apps into build/
 
 Paperboat is free software under the [GNU General Public License, version 3](LICENSE).
 
-<sub>Mac, macOS, iPhone, iPad, Apple Watch, and App Store are trademarks of Apple Inc. Tailscale and BlackHole belong to their respective owners. Paperboat is not affiliated with them.</sub>
+<sub>Mac, macOS, iPhone, iPad, Apple Watch, Apple Vision Pro, visionOS, and App Store are trademarks of Apple Inc. Tailscale and BlackHole belong to their respective owners. Paperboat is not affiliated with them.</sub>

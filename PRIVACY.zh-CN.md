@@ -21,15 +21,15 @@ Paperboat Host 会以所在 Mac 的名称在本地网络中广播自己，以便
 - 配对密钥以文件形式保存在 `~/Library/Application Support/Paperboat` 中，只有你的用户账号可以读取。
 - 设置和应用日志也留在设备上，应用不会将它们发送到任何地方。
 - 你拖到另一台 Mac 窗口上的文件，会保存在窗口所在那台 Mac 的「下载」文件夹中，直到你自己删除。
-- 你从 Mac 下载到 iPhone 或 iPad 的文件，会保存在“文件”App 的 Paperboat 文件夹中，直到你自己删除。
+- 你从 Mac 下载到 iPhone、iPad 或 Apple Vision Pro 的文件，会保存在“文件”App 的 Paperboat 文件夹中，直到你自己删除。
 
 ## 权限
 
 在 Paperboat 使用以下任何权限之前，macOS 都会先征求你的同意。每项权限仅用于下面列出的用途。
 
-- **录屏与系统录音，Paperboat Host：** 用于捕获你带过来或查看的窗口、你在 iPhone 或 iPad 上打开的整个屏幕，以及你选择收听的声音。
+- **录屏与系统录音，Paperboat Host：** 用于捕获你带过来或查看的窗口、你在 iPhone、iPad 或 Apple Vision Pro 上打开的整个屏幕，以及你选择收听的声音。
 - **辅助功能，Paperboat Host：** 用于移动这些窗口，并将你的点击、滚动和按键操作传递给这台 Mac。
-- **文件与文件夹，Paperboat Host：** 当你在已配对的 iPhone 或 iPad 上打开“文件”时，用于显示 Mac 上的文件夹，并发送、保存和移动你选择的文件。
+- **文件与文件夹，Paperboat Host：** 当你在已配对的 iPhone、iPad 或 Apple Vision Pro 上打开“文件”时，用于显示 Mac 上的文件夹，并发送、保存和移动你选择的文件。
 - **本地网络，所有应用：** 用于发现你的其他设备并与之连接。
 - **麦克风，Paperboat：** 让另一台 Mac 上的应用可以使用这台 Mac 的麦克风。Paperboat 仅在那些应用录音时才会开启麦克风，声音也只会传到你的另一台 Mac。你可以在 Paperboat 菜单中关闭此功能。
 

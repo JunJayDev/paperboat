@@ -21,15 +21,15 @@ Paperboat Host announces itself on your local network under its Mac's name, so t
 - Pairing keys are files in `~/Library/Application Support/Paperboat` that only your user account can read.
 - Settings and the apps' logs also stay on the device. The apps never send them anywhere.
 - Files you drop on a window from the other Mac are saved in the Downloads folder of the Mac that has the windows, and stay there until you remove them.
-- Files you download from a Mac to an iPhone or iPad are kept in Paperboat's folder in the Files app, and stay there until you remove them.
+- Files you download from a Mac to an iPhone, iPad, or Apple Vision Pro are kept in Paperboat's folder in the Files app, and stay there until you remove them.
 
 ## Permissions
 
 macOS asks you before Paperboat can use any of these. Each is used only for what is listed here.
 
-- **Screen & System Audio Recording, Paperboat Host:** to capture the windows you bring over or look at, the entire screen when you open it on an iPhone or iPad, and the sound you choose to hear.
+- **Screen & System Audio Recording, Paperboat Host:** to capture the windows you bring over or look at, the entire screen when you open it on an iPhone, iPad, or Apple Vision Pro, and the sound you choose to hear.
 - **Accessibility, Paperboat Host:** to move those windows and to pass your clicks, scrolling and keys to the Mac.
-- **Files and folders, Paperboat Host:** to show the Mac's folders on a paired iPhone or iPad when you open Files there, and to send, save and move the files you choose.
+- **Files and folders, Paperboat Host:** to show the Mac's folders on a paired iPhone, iPad, or Apple Vision Pro when you open Files there, and to send, save and move the files you choose.
 - **Local Network, all apps:** to find your other devices and connect to them.
 - **Microphone, Paperboat:** so that apps on the other Mac can use this Mac's microphone. Paperboat turns the microphone on only while one of those apps is recording, and the sound goes only to your other Mac. You can switch this off in the Paperboat menu.
 
