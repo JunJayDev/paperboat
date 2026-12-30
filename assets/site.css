@@ -161,7 +161,8 @@ a { color: var(--accent); text-decoration-thickness: 1px; text-underline-offset:
   letter-spacing: -0.015em;
 }
 
-.hero-accent { color: var(--accent); }
+.hero-accent {
+  display: inline-block; color: var(--accent); }
 
 .hero-sub {
   margin-top: 14px;
@@ -538,8 +539,16 @@ a { color: var(--accent); text-decoration-thickness: 1px; text-underline-offset:
 }
 
 @media (max-width: 600px) {
+  .topbar-inner { gap: 12px; }
+  .nav { gap: 13px; }
+  .nav a { font-size: 13.5px; }
+  .nav .lang-pill { padding: 4px 9px; font-size: 12.5px; }
   .cta-row .btn { width: 100%; }
   .price-card .btn { width: 100%; }
+}
+
+@media (max-width: 370px) {
+  .nav a[href*="github.com"] { display: none; }
 }
 
 @media (prefers-reduced-motion: reduce) {
