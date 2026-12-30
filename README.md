@@ -6,9 +6,9 @@
 
 <h1>Paperboat</h1>
 
-<h3>One window from your Mac, at home on another Mac, iPad, or iPhone.</h3>
+<h3>Open just the Mac window you need on any Apple device, sized for its screen.</h3>
 
-<p>Native Retina sharpness, controlled with your own pointer, touch, or keyboard—never a shrunken desktop.</p>
+<p>Pick a window. It resizes to fit your iPhone, iPad, or other Mac—sharp and ready to use, never a shrunken desktop.</p>
 
 <p><a href="https://github.com/JunJayDev/paperboat/releases/latest"><img alt="Release" src="https://img.shields.io/github/v/release/JunJayDev/paperboat?style=flat-square&label=release&color=0b6f86"></a> <a href="https://apps.apple.com/app/id6845955362"><img alt="App Store: iPhone & iPad" src="https://img.shields.io/badge/App%20Store-iPhone%20%26%20iPad-0b6f86?style=flat-square&logo=apple&logoColor=white"></a> <img alt="macOS 15+ · Apple silicon" src="https://img.shields.io/badge/macOS-15%2B%20%C2%B7%20Apple%20silicon-0b6f86?style=flat-square&logo=apple&logoColor=white"> <a href="LICENSE"><img alt="License: GPL-3.0" src="https://img.shields.io/badge/license-GPL--3.0-0b6f86?style=flat-square"></a></p>
 

@@ -6,9 +6,9 @@
 
 <h1>Paperboat</h1>
 
-<h3>将 Mac 上的单个窗口带到另一台 Mac、iPad 或 iPhone 上，如同本地窗口一样使用。</h3>
+<h3>只打开你要的 Mac 窗口，在每台 Apple 设备上都是合适的大小。</h3>
 
-<p>原生 Retina 清晰度，随屏幕实时重排——不是缩小的整个桌面，指针画面从不串流。</p>
+<p>选一个窗口，它会按 iPhone、iPad 或另一台 Mac 的屏幕自动调整大小，清晰可用，而不是缩小的整个桌面。</p>
 
 <p><a href="https://github.com/JunJayDev/paperboat/releases/latest"><img alt="Release" src="https://img.shields.io/github/v/release/JunJayDev/paperboat?style=flat-square&label=release&color=0b6f86"></a> <a href="https://apps.apple.com/app/id6845955362"><img alt="App Store: iPhone / iPad" src="https://img.shields.io/badge/App%20Store-iPhone%20%2F%20iPad-0b6f86?style=flat-square&logo=apple&logoColor=white"></a> <img alt="macOS 15+ · Apple silicon" src="https://img.shields.io/badge/macOS-15%2B%20%C2%B7%20Apple%20silicon-0b6f86?style=flat-square&logo=apple&logoColor=white"> <a href="LICENSE"><img alt="License: GPL-3.0" src="https://img.shields.io/badge/license-GPL--3.0-0b6f86?style=flat-square"></a></p>
 
